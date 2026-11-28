@@ -1,10 +1,10 @@
 # COHIWizard
 
-> **Development branch `cohiwizard_v2.3` – experimental.**
-> This branch contains the newest functions of COHIWizard v2.3 but is less tested than the stable
-> release. When downloading and executing it, unexpected issues may arise. The stable version is
-> on the branch `main` (v2.2). Please also read the description of the experimental versions on the
-> COHIRADIA webpage: [Software – Experimental Versions](https://www.cohiradia.org/en/docs/documentation/software/#experimental-versions).
+> **Branch `cohiwizard_v2.3` – current, recommended version (v2.3).**
+> This branch contains COHIWizard v2.3, the version recommended on the COHIRADIA webpage. The branch
+> `main` still contains the previous version v2.2 and will be updated later. Bug reports on v2.3 are
+> welcome. See also the description on the COHIRADIA webpage:
+> [Software – COHIWizard](https://www.cohiradia.org/en/docs/documentation/software/#cohiwizard).
 
 COHIWizard is an application for the playback, recording, analysis and processing of broadband RF
 signals. Its main purpose is archiving AM radio bands like LW, MW, SW and VLF in the context of
@@ -59,7 +59,9 @@ method, the spectra are generated at the moment of playback but are not permanen
 The advantages are obvious:
 
 (1) No disk space is consumed by the typically very large IQ-WAV files
-(2) Copyright issues are avoided when streaming an audio source is permitted but downloading is not.
+(2) Nothing is stored permanently, which helps where streaming an audio source is permitted but
+downloading is not. Copyright still applies, e.g. to public playback; see the notes on the
+[COHIRADIA Jukebox page](https://www.cohiradia.org/en/archiv/jukebox/#station-lists).
 
 This also opens up enormous new possibilities for expanding the “jukebox.” For example, archival recordings can now be played in international media libraries as long as they are publicly accessible via streaming on the web. Using the new module 'Station Editor' in COHIWizard, every user can create their own playlists and play them on their own radios.
 
@@ -128,7 +130,7 @@ Download [`cohi_setup.bat`](https://raw.githubusercontent.com/hermy-sf/COHIWizar
 and start it. It looks for an installed Python 3.10 – 3.13 (if none is found, it installs Python
 3.10.11 for the current user), fetches the current `cohi_setup.py` from GitHub and starts it.
 
-### LINUX (tested with Debian 12 and 13 on x86_64)
+### LINUX (tested with Debian 12 and 13 on x86_64 and with Debian 13 on the Raspberry Pi 5)
 
 Download the setup tool
 [`cohi_setup.py`](https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.3/sources/cohi_setup.py)
@@ -146,6 +148,11 @@ apt after a query (root rights via sudo or pkexec). For the drivers `smisdr_raw`
 `smisdr_raw_universal` it builds the up-conversion tool with `make` (g++ required). It creates the launchers `COHIWizard.sh` and
 `COHIWizard_setup.sh` and a menu entry.
 
+**Raspberry Pi 5:** the installation works the same way; the setup tool compiles the C++ libraries
+of the universal drivers on the Pi itself, which takes longer than on a PC. Use skin 2 or 3
+(`skinindex` in `config_wizard.yaml`, see the user manual). The Raspberry Pi 4 is not suitable for
+COHIWizard.
+
 Without a graphical desktop the setup tool can be used from the command line, e.g.
 
 ```bash
@@ -159,7 +166,8 @@ Start the setup tool again: start menu entry *COHIWizard Setup*, `COHIWizard_set
 `COHIWizard_setup.sh` in the installation directory, or in the running COHIWizard via the menu
 *Setup → Install / remove modules and drivers ...*. Only new or changed files are downloaded; your
 settings in `config_wizard.yaml` are kept. The GitHub branch can be selected in the setup window:
-`main` (stable) or a development branch such as `cohiwizard_v2.3`.
+`cohiwizard_v2.3` (current, recommended version; default), `main` (previous version v2.2) or
+another development branch.
 
 ### Developers: working with a clone of the repository
 
@@ -198,19 +206,24 @@ drivers*. The Windows installer itself is built from `installer/` (Inno Setup, `
   The setup tool installs it into the `documentation` folder of the installation; in COHIWizard it
   is opened with the menu *Documentation → open pdf*. It describes installation, all tabs, the device
   drivers and the configuration files.
+<<<<<<< HEAD
 - **smiSDR / parlioSDR drivers:** [`sources/dev_drivers/smisdr_common/README.md`](sources/dev_drivers/smisdr_common/README.md)
   (settings in `config_wizard.yaml`, operating modes, level, build of the up-conversion tool, tests);
   these drivers are not yet part of the user manual.
 - **Experimental versions:** description on the COHIRADIA webpage,
   [Software – Experimental Versions](https://www.cohiradia.org/en/docs/documentation/software/#experimental-versions).
+=======
+- **Versions and installation:** description on the COHIRADIA webpage,
+  [Software – COHIWizard](https://www.cohiradia.org/en/docs/documentation/software/#cohiwizard).
+>>>>>>> 7eea962 (README updated)
 - **COHIRADIA project, hardware setup and recordings:** [www.cohiradia.org](https://www.cohiradia.org/en/).
 - **Source code documentation** (Sphinx, work in progress): folder [`docs/`](docs/).
 - **Interface of the tab modules:** [`documentation/standard_module_methods.md`](documentation/standard_module_methods.md).
 
 ## Branches
 
-- `main`: stable release (v2.2).
-- `cohiwizard_v2.3`: development branch of v2.3 (this branch), experimental.
+- `cohiwizard_v2.3`: current, recommended version v2.3 (this branch); default branch of the setup tool.
+- `main`: previous version v2.2 (will be updated later).
 
 ## License
 
