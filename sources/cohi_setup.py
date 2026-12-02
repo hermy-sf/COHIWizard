@@ -135,13 +135,15 @@ DRIVERS = {
     },
     # smiSDR / parlioSDR (play only). "also_dirs": code shared by these drivers; "requires":
     # drivers that must be installed with it (the live drivers use the signal chain of
-    # stemlab_universal); "build_tool": a tool built from its source on Linux
+    # stemlab_universal); "build_tool": a tool built from its source on Linux; "platforms":
+    # operating systems the driver is offered on (default: all), no Windows binaries yet
     "smisdr_iq": {
         "label": "smiSDR / parlioSDR, I/Q with in-band signalling",
         "group": "other",
         "libs": {},
         "needs": [],
         "also_dirs": ["sources/dev_drivers/smisdr_common/"],
+        "platforms": ["linux"],
     },
     "smisdr_raw": {
         "label": "smiSDR / parlioSDR, RAW HF (host up-conversion)",
@@ -149,6 +151,7 @@ DRIVERS = {
         "libs": {},
         "needs": [],
         "also_dirs": ["sources/dev_drivers/smisdr_common/"],
+        "platforms": ["linux"],
         "build_tool": {"dir": "sources/dev_drivers/smisdr_common/upconverter/", "binary": "cohi_native_upconverter"},
     },
     "smisdr_iq_universal": {
@@ -157,6 +160,7 @@ DRIVERS = {
         "libs": {},
         "needs": [],
         "also_dirs": ["sources/dev_drivers/smisdr_common/"],
+        "platforms": ["linux"],
         "requires": ["stemlab_universal"],
     },
     "smisdr_raw_universal": {
@@ -165,6 +169,7 @@ DRIVERS = {
         "libs": {},
         "needs": [],
         "also_dirs": ["sources/dev_drivers/smisdr_common/"],
+        "platforms": ["linux"],
         "requires": ["stemlab_universal"],
         "build_tool": {"dir": "sources/dev_drivers/smisdr_common/upconverter/", "binary": "cohi_native_upconverter"},
     },
@@ -217,15 +222,21 @@ def driver_order(names):
     return known + sorted(n for n in names if n not in DRIVERS)
 
 
+def driver_supported(name):
+    """False for drivers not offered on this operating system (manifest key "platforms")."""
+    return os_key() in driver_spec(name).get("platforms", ("linux", "windows"))
+
+
 def branch_catalog(tree):
-    """(available optional modules, available drivers) of a branch file list."""
+    """(available optional modules, available drivers of this OS) of a branch file list."""
     modules = [d for d, mod, _ in MODULES if f"sources/{d}/{mod}.py" in tree]
     drivers = set()
     for path in tree:
         parts = path.split("/")
         if (len(parts) == 4 and parts[:2] == ["sources", "dev_drivers"]
                 and parts[3] == "cohi_playrecworker.py"
-                and not parts[2].startswith(("__", "."))):
+                and not parts[2].startswith(("__", "."))
+                and driver_supported(parts[2])):
             drivers.add(parts[2])
     return modules, driver_order(drivers)
 
@@ -1731,7 +1742,7 @@ def run_headless(args):
     ui.log(f"reading file list of branch {branch} ...")
     commit, tree = resolve_branch(branch)
     av_modules, av_drivers = branch_catalog(tree)
-    have_drivers = inst.installed_drivers()
+    have_drivers = [d for d in inst.installed_drivers() if driver_supported(d)]
     # installed drivers which the branch does not have can be kept
     valid_drivers = driver_order(set(av_drivers) | set(have_drivers))
     modules = (parse_list(args.modules, av_modules, "modules of branch " + branch)
@@ -1956,7 +1967,7 @@ def run_gui(args):
                 w = self.drv_grid.takeAt(0).widget()
                 if w is not None:
                     w.deleteLater()
-            have_drv = self.inst.installed_drivers()
+            have_drv = [d for d in self.inst.installed_drivers() if driver_supported(d)]
             names = driver_order(set(av_drv) | set(have_drv))
             defaults = have_drv or default_drivers(av_drv)
             self.cb_drv = {}

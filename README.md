@@ -206,16 +206,11 @@ drivers*. The Windows installer itself is built from `installer/` (Inno Setup, `
   The setup tool installs it into the `documentation` folder of the installation; in COHIWizard it
   is opened with the menu *Documentation → open pdf*. It describes installation, all tabs, the device
   drivers and the configuration files.
-<<<<<<< HEAD
 - **smiSDR / parlioSDR drivers:** [`sources/dev_drivers/smisdr_common/README.md`](sources/dev_drivers/smisdr_common/README.md)
   (settings in `config_wizard.yaml`, operating modes, level, build of the up-conversion tool, tests);
   these drivers are not yet part of the user manual.
-- **Experimental versions:** description on the COHIRADIA webpage,
-  [Software – Experimental Versions](https://www.cohiradia.org/en/docs/documentation/software/#experimental-versions).
-=======
 - **Versions and installation:** description on the COHIRADIA webpage,
   [Software – COHIWizard](https://www.cohiradia.org/en/docs/documentation/software/#cohiwizard).
->>>>>>> 7eea962 (README updated)
 - **COHIRADIA project, hardware setup and recordings:** [www.cohiradia.org](https://www.cohiradia.org/en/).
 - **Source code documentation** (Sphinx, work in progress): folder [`docs/`](docs/).
 - **Interface of the tab modules:** [`documentation/standard_module_methods.md`](documentation/standard_module_methods.md).

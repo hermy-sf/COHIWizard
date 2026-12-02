@@ -195,13 +195,9 @@ class starter(QMainWindow):
         """
         width = self.width()
         size = self.size()
-        # font_size = max(10, width // 25)  # Mindestgröße von 10 pt
-        # font = QFont("Arial", font_size)
-        #elf.button.setFont(font)
         # Standardverhalten beibehalten
         super().resizeEvent(event)
         self.SigResize.emit("cenralwidget",size)
-        #print(f"resize event caught, Signal sent, size: {size}")
         QTimer.singleShot(0, self.resize_actor)
         #self.resize_actor()
 
@@ -213,19 +209,13 @@ class starter(QMainWindow):
         :return: none
         :rtype: none
         """
-        #print("initial window resizing")
-        # QTimer.singleShot(100,self.find_widgets_with_font)
-        # QTimer.singleShot(100,self.find_icon_buttons)
-        # QTimer.singleShot(100,self.resize_actor)
         self.find_widgets_with_font()
         self.find_icon_buttons()
         self.resize_actor()
 
     def trigger_resize_event(self):
         """DUMMY function ???"""
-        #print("################>>>>>>>>>>>>>>>trigger resize<<<<<<<<<<<<<<<####################")
         old_size = self.size()
-        #self.resize(old_size.width() + 1, old_size.height())
         self.resize(old_size)
 
     def resize_actor(self):
@@ -236,7 +226,6 @@ class starter(QMainWindow):
             h = button.height()
             icon_size = QSize(int(w * 0.8), int(h * 0.8))
             button.setIconSize(icon_size)
-            #print("resize icon in button called")
 
         
         # optional font roles of the skin (player skinhandler.font_roles): a few uniform
@@ -663,7 +652,6 @@ class core_c(QObject):
         stream.close()
         self.m["recording_path"] = self.m["metadata"]["recording_path"] #TODO: check ? obsolete ?
         self.logger.debug("playrec recording button recording path: %s", self.m["recording_path"])
-        #print("core_c send recordingpath to all")
         self.SigRelay.emit("cm_all_",["recording_path",self.m["recording_path"]])   #does not work !!!!   because all other modules are not yet instantiated !
         self.SigRelay.emit("cexex_xcore",["updateConfigElements",0])
 
@@ -1049,7 +1037,6 @@ class core_v(QObject):
         :return: none
         :rtype: none
         """
-        #print(f"###### RECEIVED BY playrec: resizehandler called, label {label}, size {size}")
 
 
     def send_overwrite_header(self):
@@ -1168,7 +1155,6 @@ class core_v(QObject):
         except:
             auxi.standard_errorbox("Cannot open Config File")
             self.logger.error("cannot get metadata")
-            #print("cannot get metadata")
         self.m["metadata"]["STM_IP_address"] = self.m["HostAddress"]
         stream = open("config_wizard.yaml", "w")
         yaml.dump(self.m["metadata"], stream)
@@ -1559,7 +1545,7 @@ class core_v(QObject):
         :returns: none
         """
         curix = self.gui.playrec_comboBox_startuptab.currentIndex()
-        print(f"startuptab set: {curix}")
+        #print(f"startuptab set: {curix}")
         #write to yaml
         self.m["metadata"]["startup_tab"] = str(curix) 
         # not dumping self.m["metadata"]: the copy may be older than config_wizard.yaml
@@ -1781,7 +1767,7 @@ class core_v(QObject):
         #Priority is currently low, so dat files cannot be resampled directly at the moment
         #then dat File must be entered into the resampling list !
         et = time.time()
-        print(f"first segment etime: {et-st} s: process prompt and signalling to rest")
+        #print(f"first segment etime: {et-st} s: process prompt and signalling to rest")
         self.logger.debug(f">>>>>> open file TIMING, first segment: {et-st} s: make out directory")
 
 
@@ -1884,7 +1870,7 @@ class core_v(QObject):
         st = et
         et = time.time()
         self.logger.debug(f"6C segment etime: {et-st} s: relay and updateGUIs of all modules")
-        print(f"6C segment etime: {et-st} s: relay and updateGUIs of all modules")
+        #print(f"6C segment etime: {et-st} s: relay and updateGUIs of all modules")
 
         #TODO TODO TODO: track multiple calls of plot_spectrum: is that really necessary on each fileopen ? 
         return True
@@ -2159,11 +2145,6 @@ if __name__ == '__main__':
     xcore_c = core_c(xcore_m)
     xcore_v = core_v(gui,xcore_c,xcore_m) # self.gui wird in xcore_v gestartet 
     gui.show()
-    #print(f"__main__ 2nd if NEW: config, aux_dict: {config['widget']}")
-    
-    ################# replace all xcore_v.logger calls by initial_logger until skinhandlers are running, then switch to xcore_v.logger
-    # loaded_widget_modules = dynamic_import_from_config(config,"widget",xcore_v.logger)
-    # loaded_skin_modules = dynamic_import_from_config(config,"skinhandler",xcore_v.logger)
 
     tabui = []
     skinhandler = []
@@ -2328,6 +2309,5 @@ if __name__ == '__main__':
 
 
     sys.exit(app.exec_())
-    ###############TODO: zeroconf muss nun importiert werden !
-
+    
 
