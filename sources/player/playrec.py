@@ -257,6 +257,7 @@ class playrec_c(QObject):
                 self.m["ffmpeg_path"] = value[1]
             #save ffmpeg path in configuration yaml
             self.m["metadata"]["ffmpeg_path"] = self.m["ffmpeg_path"]
+            auxi.keep_dialog_keys(self.m["metadata"])
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.m["metadata"], stream)
             stream.close()
@@ -1615,6 +1616,7 @@ class playrec_v(QObject):
             else:
                 self.m["AGC_targetvolume"] = self.AGC_TARGETVOLUME_DEFAULT
                 self.metadata["AGC_targetvolume"] = self.m["AGC_targetvolume"] 
+                auxi.keep_dialog_keys(self.metadata)
                 stream = open("config_wizard.yaml", "w")
                 yaml.dump(self.metadata, stream)
                 stream.close()
@@ -1720,6 +1722,7 @@ class playrec_v(QObject):
             self.ismetadata = False
             return
         self.m["metadata"]["logfilehandler"] = self.gui.playrec_radioButtonpushButton_write_logfile.isChecked()
+        auxi.keep_dialog_keys(self.m["metadata"])
         stream = open("config_wizard.yaml", "w")
         yaml.dump(self.m["metadata"], stream)
         stream.close()
@@ -2877,6 +2880,7 @@ class playrec_v(QObject):
                     auxi.standard_errorbox("Recording path must be defined, please define it by clicking OK !")
             self.logger.debug("playrec recording path: %s", self.m["recording_path"])
             self.metadata["recording_path"] = self.m["recording_path"]
+            auxi.keep_dialog_keys(self.metadata)
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.metadata, stream)
             stream.close()
@@ -3698,6 +3702,7 @@ class playrec_v(QObject):
             self.logger.error("cannot get metadata")
             #print("cannot get metadata")
         self.metadata["STM_IP_address"] = self.m["HostAddress"]
+        auxi.keep_dialog_keys(self.metadata)
         stream = open("config_wizard.yaml", "w")
         yaml.dump(self.metadata, stream)
 

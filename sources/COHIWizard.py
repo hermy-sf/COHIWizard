@@ -623,6 +623,7 @@ class core_c(QObject):
             self.logger.debug("playrec recording path: %s", self.m["recording_path"])
             self.m["metadata"]["recording_path"] = self.m["recording_path"]
             self.m["metadata"]["rootpath"] = self.m["rootpath"]
+            auxi.keep_dialog_keys(self.m["metadata"])
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.m["metadata"], stream)
             stream.close()
@@ -647,6 +648,7 @@ class core_c(QObject):
         self.m["recording_path"] = QtWidgets.QFileDialog.getExistingDirectory(self.m["QTMAINWINDOWparent"], "Select Recording Directory", options=options)
         self.logger.debug("playrec recording path: %s", self.m["recording_path"])
         self.m["metadata"]["recording_path"] = self.m["recording_path"] #TODO: check ? obsolete ?
+        auxi.keep_dialog_keys(self.m["metadata"])
         stream = open("config_wizard.yaml", "w")
         yaml.dump(self.m["metadata"], stream)
         stream.close()
@@ -866,22 +868,26 @@ class core_v(QObject):
             else:
                 self.m["metadata"]["ffmpeg_path"] = ""
                 auxi.standard_infobox("Your OS is neither linux nor windows. Therefore COHIWizard or at least some of its features may not work properly. The ffmpeg path has not been set. Please make sure that ffmpeg is installed and set the path to the ffmpeg binary it in the configuration file config_wizard.yaml. Otherwise e.g. resampler and synthesizer will not work at all.")
+            auxi.keep_dialog_keys(self.m["metadata"])
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.m["metadata"], stream)
             stream.close()
             no_ffmpeg_path = False
 
         if no_relaxfactor_OSR:
+            auxi.keep_dialog_keys(self.m["metadata"])
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.m["metadata"], stream)
             stream.close()
 
         if no_volumefactor:
+            auxi.keep_dialog_keys(self.m["metadata"])
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.m["metadata"], stream)
             stream.close()
 
         if no_audio_mixer_db:
+            auxi.keep_dialog_keys(self.m["metadata"])
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.m["metadata"], stream)
             stream.close()
@@ -1156,6 +1162,7 @@ class core_v(QObject):
             auxi.standard_errorbox("Cannot open Config File")
             self.logger.error("cannot get metadata")
         self.m["metadata"]["STM_IP_address"] = self.m["HostAddress"]
+        auxi.keep_dialog_keys(self.m["metadata"])
         stream = open("config_wizard.yaml", "w")
         yaml.dump(self.m["metadata"], stream)
 
@@ -1838,6 +1845,7 @@ class core_v(QObject):
 
         #save metadata
         self.m["metadata"]["last_path"] = self.my_dirname
+        auxi.keep_dialog_keys(self.m["metadata"])
         stream = open("config_wizard.yaml", "w")
         yaml.dump(self.m["metadata"], stream)
         stream.close()

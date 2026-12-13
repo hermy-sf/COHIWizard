@@ -2904,6 +2904,7 @@ class synthesizer_v(QObject):
                 ffmpeg_exepath = value[0]
                 self.m["ffmpeg_path"] = value[1]
             self.m["metadata"]["ffmpeg_path"] = self.m["ffmpeg_path"]
+            auxi.keep_dialog_keys(self.m["metadata"])
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.m["metadata"], stream)
             stream.close()
@@ -4136,6 +4137,7 @@ class synthesizer_v(QObject):
         if root_directory:
             self.fillsourcelist(root_directory)
             self.m["metadata"]["last_audiosource_path"] = root_directory
+            auxi.keep_dialog_keys(self.m["metadata"])
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.m["metadata"], stream)
             stream.close()
@@ -4439,6 +4441,7 @@ class synthesizer_v(QObject):
                                                         ,self.m["metadata"]["last_m3u_path"] , filters, selected_filter)
 
         self.m["metadata"]["last_m3u_path"] = Path(filename[0]).parent.as_posix()
+        auxi.keep_dialog_keys(self.m["metadata"])
         stream = open("config_wizard.yaml", "w")
         yaml.dump(self.m["metadata"], stream)
         stream.close()

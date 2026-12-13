@@ -386,6 +386,30 @@ class auxiliaries():
         #return data
         return ret
     
+    # keys of config_wizard.yaml that only the configuration dialog (or the user) writes
+    DIALOG_KEY_PREFIXES = ("smisdr_",)
+
+    def keep_dialog_keys(metadata):
+        """copy the keys of the configuration dialog (DIALOG_KEY_PREFIXES) from
+        config_wizard.yaml into metadata, before metadata is written back to the file:
+        a copy of the metadata read earlier would otherwise undo changes made in the
+        dialog meanwhile
+        :param : metadata: dict that is going to be dumped to config_wizard.yaml
+        :type : dict
+        """
+        if not isinstance(metadata, dict):
+            return
+        try:
+            with open("config_wizard.yaml", "r") as stream:
+                current = yaml.safe_load(stream)
+        except Exception:
+            return
+        if not isinstance(current, dict):
+            return
+        for key, value in current.items():
+            if isinstance(key, str) and key.startswith(auxiliaries.DIALOG_KEY_PREFIXES):
+                metadata[key] = value
+
     def update_configyaml(key,dvalue):
         """
         open config_wizard.yaml, read metadata, update the entry with key 'key' with the value 'value'

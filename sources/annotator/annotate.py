@@ -897,6 +897,7 @@ class annotate_c(QObject):
             list_selection = filename[0]   
             self.m["metadata"]["last_MWlist"] = list_selection
 
+            auxi.keep_dialog_keys(self.m["metadata"])
             stream = open("config_wizard.yaml", "w")
             yaml.dump(self.m["metadata"], stream)
             stream.close()

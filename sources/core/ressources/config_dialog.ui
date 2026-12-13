@@ -15,7 +15,7 @@
       <item>
         <widget class="QGroupBox" name="groupBox_cfg_stemlab">
           <property name="title">
-            <string>STEMLAB</string>
+            <string>Network address (STEMLAB, smiSDR, parlioSDR)</string>
           </property>
           <layout class="QGridLayout" name="gridLayout_groupBox_cfg_stemlab">
             <item row="0" column="0"><widget class="QPushButton" name="pushButton_IP">

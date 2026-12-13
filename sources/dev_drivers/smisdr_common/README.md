@@ -39,6 +39,12 @@ output stage (`sinks.py`) instead of the STEMLAB socket. Consequences:
 
 ## Settings (`config_wizard.yaml`, all optional)
 
+Most of these keys can also be set in the Player tab with *CONFIGURATION*: while a `smisdr_*` driver is
+selected, the dialog shows the group *smiSDR / parlioSDR* with the fields of that driver (raw: DAC format,
+offset, sample rate; iq: up-conversion, reference clock and width / offset / gain of the parlioSDR soft DUC).
+Changes are written to `config_wizard.yaml` at once and apply at the next Play.
+`smisdr_upconverter_path` and soft DUC commands other than width / offset / gain stay in the file.
+
 ```yaml
 smisdr_data_port: 1234            # TCP data port
 smisdr_control_port: 5000         # TCP control port; 0 / off: nothing is sent to it
