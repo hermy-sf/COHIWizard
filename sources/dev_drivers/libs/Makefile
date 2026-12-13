@@ -6,9 +6,16 @@
 # Usage:
 #   make           – build both libraries
 #   make clean     – remove build artefacts
+#   make MARCH=-march=native – fastest build, runs ONLY on CPUs like this one (the setup tool
+#                              builds this way on the target computer when g++ is available)
+#
+# The libraries in the repository are built with the portable default (on x86-64: plain x86-64 with SSE2 only):
+# -march=native would put AVX2/FMA instructions into them, and they would crash with
+# "Illegal instruction" on CPUs without AVX2 (Core i 2nd/3rd gen., Pentium/Celeron, Core 2, ...).
 
 CXX      := g++
-CXXFLAGS := -std=c++17 -O3 -march=native -ffast-math -fPIC
+MARCH    ?= $(if $(filter x86_64,$(shell uname -m)),-march=x86-64 -mtune=generic,)
+CXXFLAGS := -std=c++17 -O3 $(MARCH) -ffast-math -fPIC
 TARGETS  := libdspfl2k.so libdspflmod.so
 
 all: $(TARGETS)

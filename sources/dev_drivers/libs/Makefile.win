@@ -10,11 +10,17 @@
 # Usage:
 #   make -f Makefile.win          – build both DLLs
 #   make -f Makefile.win clean    – remove build artefacts
+#   make -f Makefile.win MARCH=-march=native   – fastest build, runs ONLY on CPUs like this one
+#
+# The DLLs in the repository must be built with the portable default (plain x86-64, SSE2):
+# -march=native would put AVX2/FMA instructions into them, and they would crash with
+# "Illegal instruction" on CPUs without AVX2 (Core i 2nd/3rd gen., Pentium/Celeron, Core 2, ...).
 
 MINGW_PREFIX ?= /mingw64
 
 CXX      := g++
-CXXFLAGS := -std=c++17 -O3 -march=native -ffast-math -I$(MINGW_PREFIX)/include
+MARCH    ?= -march=x86-64 -mtune=generic
+CXXFLAGS := -std=c++17 -O3 $(MARCH) -ffast-math -I$(MINGW_PREFIX)/include
 LDFLAGS  := -shared -static-libgcc -static-libstdc++ -L$(MINGW_PREFIX)/lib
 LDLIBS   := -losmo-fl2k -lpthread -lm -lws2_32
 TARGETS  := libdspfl2k.dll libdspflmod.dll

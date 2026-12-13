@@ -1036,10 +1036,12 @@ class Installer:
 
     def ensure_native_libs(self, plan, tree):
         """Linux: the DSP libraries of the universal drivers (dev_drivers/libs,
-        ADALM2000_universal) in the repository are built for x86-64. If they cannot be
-        loaded here (e.g. ARM64 of a Raspberry Pi), they are built with make from the
-        sources downloaded with them; after an update of a directory built here, it is
-        built again."""
+        ADALM2000_universal) in the repository are portable x86-64 builds (SSE2 only).
+        They are built here with make MARCH=-march=native (AVX2/FMA where the CPU has it)
+        when g++/make/osmo-fl2k headers are present; if the libraries cannot be loaded here
+        (e.g. ARM64 of a Raspberry Pi), the missing build tools are installed first. After
+        an update of a directory built here, it is built again. If an optional build fails,
+        the portable libraries are kept."""
         if os_key() != "linux" or self.dry_run:
             return
         dirs = {}
@@ -1058,31 +1060,48 @@ class Installer:
                 continue
             bad = {lib: lib_unusable(os.path.join(local, lib)) for lib in sorted(libs)}
             bad = {k: v for k, v in bad.items() if v}
-            if not bad and not (rdir in built and rdir in changed):
-                self.ui.log(f"{rdir}: libraries usable on this computer")
+            if not bad and rdir in built and rdir not in changed:
+                self.ui.log(f"{rdir}: libraries built for this computer")
                 continue
             for lib, why in bad.items():
                 self.ui.log(f"{rdir}{lib}: {why}")
-            self.ui.log(f"{rdir}: building the libraries for this computer (make)")
+            if not bad and not self._build_tools_present(rdir):
+                # optional build: no root query, the portable libraries run everywhere
+                self.ui.log(f"{rdir}: portable libraries usable on this computer; for an optimised "
+                            f"build install g++, make" + (", libosmo-fl2k-dev" if rdir == LIBS_DIR else "")
+                            + " and start the setup again")
+                continue
+            self.ui.log(f"{rdir}: building the libraries for this computer (make MARCH=-march=native)")
             if not self._build_tools(rdir):
-                self.manual_steps.append(f"cd {local} && make")
+                self.manual_steps.append(f"cd {local} && make MARCH=-march=native")
                 continue
-            if run_logged(["make", "clean"], self.ui.log, cwd=local) != 0 \
-                    or run_logged(["make"], self.ui.log, cwd=local) != 0:
-                self.ui.log(f"{rdir}: make failed")
-                self.manual_steps.append(f"cd {local} && make")
-                continue
-            still = [f"{lib}: {lib_unusable(os.path.join(local, lib))}" for lib in sorted(libs)
-                     if lib_unusable(os.path.join(local, lib))]
-            if still:
-                self.ui.log(f"{rdir}: still not usable after make: " + "; ".join(still))
-                self.manual_steps.append(f"cd {local} && make")
-            else:
+            backup = tempfile.mkdtemp(prefix="cohi_libs_")
+            for lib in libs:
+                if lib not in bad:
+                    shutil.copy2(os.path.join(local, lib), backup)
+            ok = run_logged(["make", "clean"], self.ui.log, cwd=local) == 0 \
+                and run_logged(["make", "MARCH=-march=native"], self.ui.log, cwd=local) == 0
+            still = [] if not ok else [f"{lib}: {lib_unusable(os.path.join(local, lib))}"
+                                       for lib in sorted(libs) if lib_unusable(os.path.join(local, lib))]
+            if ok and not still:
                 self.ui.log(f"{rdir}: built for this computer")
                 built.add(rdir)
                 for lib in libs:
                     if rdir + lib in tree:
                         self.inst.state.setdefault("built_libs", {})[rdir + lib] = tree[rdir + lib][0]
+            else:
+                self.ui.log(f"{rdir}: make failed" if not ok
+                            else f"{rdir}: still not usable after make: " + "; ".join(still))
+                for lib in os.listdir(backup):          # back to the portable libraries
+                    shutil.copy2(os.path.join(backup, lib), local)
+                built.discard(rdir)
+                for lib in libs:
+                    self.inst.state.get("built_libs", {}).pop(rdir + lib, None)
+                if bad:
+                    self.manual_steps.append(f"cd {local} && make MARCH=-march=native")
+                else:
+                    self.ui.log(f"{rdir}: the portable libraries from the repository are used")
+            shutil.rmtree(backup, ignore_errors=True)
         self.inst.state["built_lib_dirs"] = sorted(built)
         self.inst.save_state()
 
@@ -1127,6 +1146,11 @@ class Installer:
                 built[key] = sha
             self.ui.log(f"{rdir}{binary}: built")
         self.inst.save_state()
+
+    def _build_tools_present(self, rdir):
+        """g++, make and for dev_drivers/libs the osmo-fl2k development files are present"""
+        return bool(shutil.which("g++") and shutil.which("make")
+                    and (rdir != LIBS_DIR or osmo_fl2k_dev_present()))
 
     def _build_tools(self, rdir):
         """g++, make and for dev_drivers/libs the osmo-fl2k development files; missing ones

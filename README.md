@@ -199,6 +199,27 @@ called with `--allow-git-tree`). The external software for the drivers (ffmpeg, 
 Zadig under Windows) then has to be installed manually; see the user manual, section *Device
 drivers*. The Windows installer itself is built from `installer/` (Inno Setup, `build_installer.ps1`).
 
+### Troubleshooting: "Illegal instruction" when pressing Play (universal drivers)
+
+The universal drivers use C++ DSP libraries (`sources/dev_drivers/libs/libdspfl2k`, `libdspflmod`,
+`sources/dev_drivers/ADALM2000_universal/libdspadlm`). The libraries in the repository are portable
+x86-64 builds that run on every 64-bit PC. Older installations may still contain builds that need
+AVX2 and crash with *Illegal instruction* on CPUs without it (e.g. Core i 2nd/3rd generation,
+Pentium/Celeron, Core 2). Remedy:
+
+- **LINUX:** start the setup tool again. If `g++`, `make` and the osmo-fl2k development files
+  (`libosmo-fl2k-dev`) are installed, it builds the libraries optimised for your CPU; otherwise it
+  keeps the portable ones. Manually:
+
+  ```bash
+  sudo apt install g++ make libosmo-fl2k-dev
+  cd ~/COHIWizard/sources/dev_drivers/libs && make clean && make MARCH=-march=native
+  cd ../ADALM2000_universal && make clean && make MARCH=-march=native
+  ```
+
+  A plain `make` (without `MARCH=`) builds the portable version.
+- **Windows:** update with the setup tool (start menu *COHIWizard Setup*) to get the portable DLLs.
+
 ## Documentation
 
 - **User manual (v2.3):**
