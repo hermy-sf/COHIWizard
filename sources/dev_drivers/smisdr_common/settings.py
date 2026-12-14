@@ -5,12 +5,13 @@ Driver settings for smisdr_iq / smisdr_raw from config_wizard.yaml (current work
 like the rest of COHIWizard).  All keys are optional; the defaults match the tested setup of
 COHI-Player-Universal and the key names are the same as in its config_sdr.yaml:
 
+    smisdr_host:           ""        # address of the device; empty = the IP address of the Player tab
     smisdr_data_port:      1234      # TCP data port
     smisdr_control_port:   5000      # TCP control port; 0 / off = no control commands are sent
     smisdr_iq_ref_clock:   50000000  # smisdr_iq: reference clock of the DUC gateware in Hz
     smisdr_sample_rate:    auto      # smisdr_raw: output rate 5 / 10 / 12.5 (MSps) or auto
     smisdr_format:         8         # smisdr_raw: 8, 816 (8 bit in 16 bit), 10, 12, 14
-    smisdr_offset:         false     # smisdr_raw: 8 bit unsigned (offset binary)
+    smisdr_offset:         false     # smisdr_raw: unsigned DAC (offset binary): + 2^(bits-1), all formats
     smisdr_upconverter_path: ""      # smisdr_raw: path of cohi_native_upconverter
     smisdr_limiter:        true      # peak limiter in front of the DAC stage (see below)
     smisdr_mode_switch:    true      # parlioSDR: switch the mode on the control port (see below)
@@ -30,17 +31,23 @@ the FPGA) and skips width / rate, which the soft DUC ignores; with fpga it keeps
 the query "mode" (smiSDR on the Raspberry Pi) is left alone: auto and fpga behave as before, soft
 reports an error.
 
-The host address is not a setting: it is the IP address field of the Player tab.
+The host address is the IP address field of the Player tab, unless smisdr_host is set: a smiSDR /
+parlioSDR with an address of its own then does not need the field to be changed when the device is
+switched (the field belongs to all network devices, STEMLAB included).
 Invalid values do not abort anything silently: ``load_settings`` raises SettingsError with a
 message naming the key, which the drivers pass on to the usual error box.
 """
 import os
+import re
 
 from . import protocol
 
 CONFIG_FILE = "config_wizard.yaml"
 
 _cache = {}     # path -> (mtime, settings)
+
+# host name or IPv4 address (no scheme, no port, no blanks)
+_HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?$")
 
 
 class SettingsError(ValueError):
@@ -49,6 +56,7 @@ class SettingsError(ValueError):
 
 def _defaults():
     return {
+        "host": "",
         "data_port": 1234,
         "control_port": 5000,
         "ref_clock": protocol.DEFAULT_REF_CLOCK_HZ,
@@ -81,6 +89,13 @@ def _read_yaml(path):
 def parse_settings(raw):
     """dict from config_wizard.yaml -> validated settings dict (see module docstring)."""
     out = _defaults()
+
+    host = raw.get("smisdr_host")
+    host = "" if host is None else str(host).strip()
+    if host and not _HOST_RE.match(host):
+        raise SettingsError("smisdr_host in {}: {!r} is not a valid host name or IP address"
+                            .format(CONFIG_FILE, host))
+    out["host"] = host
 
     try:
         out["data_port"] = int(raw.get("smisdr_data_port", out["data_port"]))
@@ -117,7 +132,7 @@ def parse_settings(raw):
             CONFIG_FILE, raw.get("smisdr_format"), protocol.FORMATS))
     out["format"] = fmt
 
-    out["offset"] = bool(raw.get("smisdr_offset", False)) and fmt == protocol.FORMAT_8
+    out["offset"] = bool(raw.get("smisdr_offset", False))      # valid for every smisdr_format
     out["upconverter_path"] = str(raw.get("smisdr_upconverter_path") or "").strip()
 
     limiter = raw.get("smisdr_limiter", True)

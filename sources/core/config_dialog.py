@@ -80,9 +80,9 @@ class Ui_ConfigDialog(object):
     def retranslateUi(self, ConfigDialog):
         _translate = QtCore.QCoreApplication.translate
         ConfigDialog.setWindowTitle(_translate("ConfigDialog", "COHIWizard configuration"))
-        self.groupBox_cfg_stemlab.setTitle(_translate("ConfigDialog", "Network address (STEMLAB, smiSDR, parlioSDR)"))
-        self.pushButton_IP.setToolTip(_translate("ConfigDialog", "auto-search / definition of STEMLAB IP address"))
-        self.pushButton_IP.setText(_translate("ConfigDialog", "Set STEMLAB IP Address"))
+        self.groupBox_cfg_stemlab.setTitle(_translate("ConfigDialog", "Network device (STEMLAB, smiSDR, parlioSDR)"))
+        self.pushButton_IP.setToolTip(_translate("ConfigDialog", "auto-search (STEMLAB) / definition of the IP address of the network device (STEMLAB, smiSDR, parlioSDR)"))
+        self.pushButton_IP.setText(_translate("ConfigDialog", "Set IP Address"))
         self.lineEdit_IPAddress.setToolTip(_translate("ConfigDialog", "enter IP address here after activating Button"))
         self.lineEdit_IPAddress.setText(_translate("ConfigDialog", "000.000.000.000"))
         self.groupBox_cfg_general.setTitle(_translate("ConfigDialog", "General"))

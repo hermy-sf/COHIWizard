@@ -24,7 +24,7 @@ found on the [COHIRADIA webpage](https://www.cohiradia.org/en/).
 | [STEMLAB 125-14 / 125-10](https://redpitaya.com/stemlab-125-14/) (Red Pitaya), via LAN/WLAN | yes | yes |
 | FL2000 USB-VGA dongle ([osmo-fl2k](https://osmocom.org/projects/osmo-fl2k/wiki)), 8 bit | yes | no |
 | [ADALM2000](https://www.analog.com/en/resources/evaluation-hardware-and-software/evaluation-boards-kits/adalm2000.html) (Analog Devices), USB | yes | no |
-| [parlioSDR](https://github.com/radiolab81/parlioSDR)/[smiSDR](https://github.com/radiolab81/smisdr) (FPGA or ESP32-P4 with software DUC), via LAN | yes | no |
+| [parlioSDR](https://github.com/radiolab81/parlioSDR)/[smiSDR](https://github.com/radiolab81/smisdr) (FPGA or ESP32-P4 with software DUC), via LAN, 8-14 bit | yes | no (at this time; possible later) |
 
 Each device is operated by a driver in `sources/dev_drivers`:
 
@@ -74,6 +74,10 @@ In this context the following new feature appear:
   devices (in-band signalling for the DUC, or RF samples with up-conversion on the PC). With
   parlioSDR the driver switches the operating mode on the control port by itself. A peak limiter
   protects the DAC stage against overload by the AVC.
+
+- **smiSDR / parlioSDR settings in the Configuration dialog:** the options of these drivers can be set
+  with the mouse (address, ports, operating mode, soft DUC, RAW format, offset, limiter, upconverter) and are
+  saved into `config_wizard.yaml`; see `sources/dev_drivers/smisdr_common/README.md`.
 
 - **New GUI appearance of the Player** with universal drivers, audio modulator, audio station lists
   and a mixer slider for the level of the audio carriers.

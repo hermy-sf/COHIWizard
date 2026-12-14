@@ -15,7 +15,7 @@
       <item>
         <widget class="QGroupBox" name="groupBox_cfg_stemlab">
           <property name="title">
-            <string>Network address (STEMLAB, smiSDR, parlioSDR)</string>
+            <string>Network device (STEMLAB, smiSDR, parlioSDR)</string>
           </property>
           <layout class="QGridLayout" name="gridLayout_groupBox_cfg_stemlab">
             <item row="0" column="0"><widget class="QPushButton" name="pushButton_IP">
@@ -23,10 +23,10 @@
                  <enum>Qt::StrongFocus</enum>
                 </property>
                 <property name="toolTip">
-                 <string>auto-search / definition of STEMLAB IP address</string>
+                 <string>auto-search (STEMLAB) / definition of the IP address of the network device (STEMLAB, smiSDR, parlioSDR)</string>
                 </property>
                 <property name="text">
-                 <string>Set STEMLAB IP Address</string>
+                 <string>Set IP Address</string>
                 </property>
                 </widget>
               </item>
