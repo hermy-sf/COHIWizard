@@ -228,6 +228,44 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(protocol.rf_silence(protocol.FORMAT_8, True, 3), b"\x80\x80\x80")
         self.assertEqual(protocol.rf_silence(12, False, 2), b"\x00" * 4)
 
+    def test_offset_binary_for_every_dac_width(self):
+        expected_center = {protocol.FORMAT_8: 128, protocol.FORMAT_8_IN_16: 128, 10: 512, 12: 2048, 14: 8192}
+        for fmt, center in expected_center.items():
+            self.assertEqual(protocol.offset_center(fmt), center, fmt)
+            limit = center - 1                                               # largest signed value
+            if fmt in protocol.FORMATS_WIDE:
+                raw = np.array([-limit, -1, 0, 1, limit], dtype="<i2").tobytes()
+            else:
+                raw = np.array([-127, -1, 0, 1, 127], dtype=np.int8).tobytes()
+            out = protocol.convert_rf_block(raw, fmt, True)
+            if fmt == protocol.FORMAT_8:
+                values = np.frombuffer(out, dtype=np.uint8).astype(int)
+                self.assertEqual(len(out), 5)
+            else:
+                values = np.frombuffer(out, dtype="<u2").astype(int)
+                self.assertEqual(len(out), 10, fmt)
+            lim = limit if fmt in protocol.FORMATS_WIDE else 127
+            self.assertEqual(list(values), [center - lim, center - 1, center, center + 1, center + lim], fmt)
+            self.assertGreaterEqual(int(values.min()), 1)
+            self.assertLessEqual(int(values.max()), 2 * center - 1)
+            # silence is the middle of the range, in the same word size
+            silence = protocol.rf_silence(fmt, True, 4)
+            sample = np.frombuffer(silence, dtype=np.uint8 if fmt == protocol.FORMAT_8 else "<u2")
+            self.assertEqual(set(sample.tolist()), {center}, fmt)
+
+    def test_without_offset_only_8_in_16_is_converted(self):
+        raw8 = np.array([-5, 0, 5], dtype=np.int8).tobytes()
+        self.assertEqual(protocol.convert_rf_block(raw8, protocol.FORMAT_8, False), raw8)
+        self.assertEqual(list(np.frombuffer(protocol.convert_rf_block(raw8, protocol.FORMAT_8_IN_16, False),
+                                            dtype="<i2")), [-5, 0, 5])
+        raw12 = np.array([-5, 0, 5], dtype="<i2").tobytes()
+        self.assertEqual(protocol.convert_rf_block(raw12, 12, False), raw12)
+        self.assertFalse(protocol.rf_needs_conversion(12, False))
+        self.assertTrue(protocol.rf_needs_conversion(12, True))
+        self.assertTrue(protocol.rf_needs_conversion(protocol.FORMAT_8_IN_16, False))
+        with self.assertRaises(ValueError):
+            protocol.convert_rf_block(b"\x00\x00\x00", 12, True)             # odd: a split sample
+
     def test_upconverter_command(self):
         cmd = protocol.build_upconverter_command("/x/up", 250000, 999999.6, 5_000_000, 12)
         self.assertEqual(cmd[:7], ["/x/up", "--sample-rate", "250000", "--center-freq", "1000000",
@@ -256,6 +294,55 @@ class ProtocolTest(unittest.TestCase):
         self.assertGreater(len(slept), 1)
 
 
+class PumpAlignmentTest(unittest.TestCase):
+    """16 bit samples can be split between two reads of the pipe: the pump must not lose or shift one"""
+
+    def run_pump(self, sample_format, offset, chunks):
+        import os
+        import threading
+        from types import SimpleNamespace
+        from dev_drivers.smisdr_common import rawlink
+        rfd, wfd = os.pipe()
+        sent = bytearray()
+        sock = SimpleNamespace(sendall=lambda data: sent.extend(data))
+        link = rawlink.RawLink("127.0.0.1", 1, None, "x", sample_format, offset)
+        link._closing = True                                   # EOF is the normal end here
+        proc = SimpleNamespace(stdout=os.fdopen(rfd, "rb", buffering=0), poll=lambda: 0,
+                               wait=lambda timeout=None: 0)
+        thread = threading.Thread(target=link._pump_loop, args=(proc, sock))
+        thread.start()
+        for chunk in chunks:
+            os.write(wfd, chunk)
+            time.sleep(0.02)                                   # one read per piece
+        os.close(wfd)
+        thread.join(5)
+        proc.stdout.close()
+        return bytes(sent)
+
+    def test_odd_pieces_give_the_same_result_as_one_block(self):
+        rng = np.random.default_rng(5)
+        for fmt, limit in ((12, 2047), (14, 8191), (10, 511)):
+            values = rng.integers(-limit, limit + 1, 301).astype("<i2")
+            raw = values.tobytes()
+            cuts = [1, 4, 3, 100, 7, 1, len(raw) - 116]
+            self.assertEqual(sum(cuts), len(raw))
+            pieces, pos = [], 0
+            for n in cuts:
+                pieces.append(raw[pos:pos + n])
+                pos += n
+            out = self.run_pump(fmt, True, pieces)
+            self.assertEqual(out, protocol.convert_rf_block(raw, fmt, True), fmt)
+            self.assertEqual(self.run_pump(fmt, False, pieces), raw, fmt)       # passthrough untouched
+
+    def test_8_bit_formats_have_no_alignment_problem(self):
+        raw = np.arange(-100, 100, dtype=np.int8).tobytes()
+        pieces = [raw[:7], raw[7:8], raw[8:150], raw[150:]]
+        for fmt, offset in ((protocol.FORMAT_8, True), (protocol.FORMAT_8_IN_16, False),
+                            (protocol.FORMAT_8_IN_16, True)):
+            self.assertEqual(self.run_pump(fmt, offset, pieces),
+                             protocol.convert_rf_block(raw, fmt, offset), (fmt, offset))
+
+
 # ======================================================================================
 # settings
 # ======================================================================================
@@ -272,7 +359,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(s["data_port"], 4321)
         self.assertIsNone(s["control_port"])
         self.assertEqual(s["sample_rate"], 12_500_000)
-        self.assertFalse(s["offset"])                      # offset binary only exists for 8 bit
+        self.assertTrue(s["offset"])                       # offset binary applies to every format
         self.assertEqual(s["ref_clock"], 100e6)
 
     def test_invalid_values_name_the_key(self):
@@ -809,6 +896,49 @@ class SmisdrRawTest(DriverTestCase):
                     self.assertAlmostEqual(float(np.mean(rf[: 500_000])), 128.0, delta=2.0)
                     self.assertGreater(int(np.max(rf)), 128 + 5)
                 self.write_config()
+
+    def test_offset_binary_with_every_dac_width(self):
+        """real upconverter, real pump: unsigned samples around the DAC middle, silence = middle"""
+        cases = ((8, 128, np.uint8), (816, 128, "<i2"), (10, 512, "<u2"), (12, 2048, "<u2"), (14, 8192, "<u2"))
+        for fmt, center, dtype in cases:
+            with self.subTest(fmt=fmt):
+                self.device.commands.clear()
+                self.device.connections.clear()
+                self.write_config(smisdr_format=fmt, smisdr_offset=True)
+                path = self.wav("o{}.wav".format(fmt), 25_000, offset_hz=10_000, amplitude=0.4)
+                worker, rec, _ = self.start([path])
+                self.run_worker(worker)
+                time.sleep(0.3)
+                self.assertEqual(rec.errors, [], rec.errors)
+                x = np.frombuffer(self.device.data(), dtype=dtype).astype(np.int64)
+                self.assertGreater(len(x), 400_000)
+                body, tail = x[:-512], x[-512:]
+                self.assertGreaterEqual(int(body.min()), 0)
+                self.assertLessEqual(int(body.max()), 2 * center - 1)         # no wrap-around
+                self.assertGreater(int(body.max() - center), center // 8)     # the signal is there ...
+                self.assertGreater(int(center - body.min()), center // 8)     # ... on both sides of the middle
+                self.assertAlmostEqual(float(np.mean(body[len(body) // 4:])) / center, 1.0, delta=0.03)
+                self.assertEqual(set(tail.tolist()), {center})                # closing silence = middle
+                self.assertAlmostEqual(spectrum_peak(body, 5_000_000), 1_010_000, delta=800)
+                self.assertEqual(upconverter_processes(self.exe), [])
+
+    def test_pause_silence_is_the_dac_middle_in_offset_binary(self):
+        self.write_config(smisdr_format=12, smisdr_offset=True)
+        path = self.wav("p.wav", 4 * RATE, amplitude=0.8)
+        worker, rec, _ = self.start([path])
+        thread = self.run_in_thread(worker)
+        self.assertTrue(self.wait_for(lambda: bool(self.device.connections)
+                                      and len(self.device.data()) > 1_000_000, 25))
+        worker.set_pause(True)
+        time.sleep(1.5)
+        size = len(self.device.data())
+        time.sleep(0.8)
+        tail = np.frombuffer(self.device.data()[size:][: (len(self.device.data()) - size) // 2 * 2], dtype="<u2")
+        self.assertGreater(len(tail), 500_000)
+        self.assertLessEqual(int(np.max(np.abs(tail.astype(np.int64) - 2048))), 1)   # middle of 12 bit
+        worker.stop_loop()
+        thread.join(10)
+        self.assertEqual(rec.errors, [], rec.errors)
 
     def test_auto_rate_picks_the_lowest_fitting_rate(self):
         self.write_config(smisdr_sample_rate="auto")

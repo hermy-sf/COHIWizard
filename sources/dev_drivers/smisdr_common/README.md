@@ -37,21 +37,46 @@ output stage (`sinks.py`) instead of the STEMLAB socket. Consequences:
   output stage sends silence, so that DAC / DUC never hold the last value (an unmodulated carrier)
 * the log lines of the inherited code say `[stemlab_universal]`
 
+## Settings in the Configuration dialog
+
+![cfgdlg](./images/cfgdlg_smiparlio.png)
+
+All options below can be set with the mouse: the **Configuration** button of the main window opens a
+dialog with the group **smiSDR / parlioSDR settings** (collapsed; the check mark expands it; it exists if
+these drivers are installed). Every change is checked with the rules of the drivers and saved into
+`config_wizard.yaml` about half a second later - there is no save button, and the status line shows
+*saved*, a warning, or why a value was *not saved*. The drivers read the file when a play starts, so a
+change applies with the next Play, without a restart. Entries of the file that the dialog does not know
+stay as they are; invalid entries are named and shown with their default until a value is changed.
+
+| in the dialog | key |
+|---|---|
+| Address | `smisdr_host` (empty = the IP address of the network device) |
+| Data port / Control port (0 = off) | `smisdr_data_port`, `smisdr_control_port` |
+| switch the parlioSDR mode automatically | `smisdr_mode_switch` |
+| I/Q mode DUC (auto / soft DUC / FPGA) | `smisdr_iq_dsp` |
+| Soft DUC width / offset / gain / more commands | `smisdr_duc_commands` (the controls make the `duc ...` commands; commands they cannot show are kept in *More commands*) |
+| DUC clock | `smisdr_iq_ref_clock` |
+| RAW sample rate / DAC width | `smisdr_sample_rate`, `smisdr_format` |
+| offset binary / peak limiter | `smisdr_offset`, `smisdr_limiter` |
+| Upconverter (with Browse) | `smisdr_upconverter_path`; the dialog says whether the tool is found |
+
+The IP address field of this dialog belongs to **all** network devices (STEMLAB, smiSDR, parlioSDR), which is
+why the group is called *Network device* now. With **Address** you give the smiSDR / parlioSDR an address of its
+own, so that the field does not have to be changed when you switch between a STEMLAB and a smiSDR / parlioSDR.
+Controls that cannot work in the current situation are disabled (no control port: no mode switching; mode
+*FPGA*: no soft DUC settings).
+
 ## Settings (`config_wizard.yaml`, all optional)
 
-Most of these keys can also be set in the Player tab with *CONFIGURATION*: while a `smisdr_*` driver is
-selected, the dialog shows the group *smiSDR / parlioSDR* with the fields of that driver (raw: DAC format,
-offset, sample rate; iq: up-conversion, reference clock and width / offset / gain of the parlioSDR soft DUC).
-Changes are written to `config_wizard.yaml` at once and apply at the next Play.
-`smisdr_upconverter_path` and soft DUC commands other than width / offset / gain stay in the file.
-
 ```yaml
+smisdr_host: ""                   # address of the device; empty = the IP address of the Player tab
 smisdr_data_port: 1234            # TCP data port
 smisdr_control_port: 5000         # TCP control port; 0 / off: nothing is sent to it
 smisdr_iq_ref_clock: 50000000     # *_iq*: DUC reference clock (limits the usable frequency)
 smisdr_sample_rate: auto          # *_raw*: 5 | 10 | 12.5 (MSps) | auto (needs the control port)
 smisdr_format: 8                  # *_raw*: 8 | 816 (8 bit in 16 bit) | 10 | 12 | 14
-smisdr_offset: false              # *_raw*, format 8: unsigned 8 bit (DC offset +128)
+smisdr_offset: false              # *_raw*: unsigned DAC (offset binary): + 2^(bits-1), every format
 smisdr_upconverter_path: ""       # *_raw*: default = smisdr_common/upconverter/ or PATH
 smisdr_limiter: true              # peak limiter in front of the DAC stage (see below)
 smisdr_mode_switch: true          # parlioSDR: switch the mode on the control port (see below)
@@ -61,6 +86,24 @@ smisdr_duc_commands: []           # *_iq*: extra soft-DUC settings, e.g.
 ```
 Invalid values are reported with the key name in the usual error box. The audio settings of the live
 drivers (`audioplaylist`, `audio_mod_index`, `ffmpeg_path` ...) are those of `stemlab_universal`.
+
+## Offset binary (unsigned DAC), RAW modes only
+
+`smisdr_offset: true` makes the host send **unsigned** samples, for DACs that expect offset binary (R2R
+ladders, unsigned DAC inputs). It acts on all formats of `smisdr_raw*` and adds half of the range,
+`2^(bits-1)`, to the signed values (which run from `-(2^(bits-1)-1)` to `+(2^(bits-1)-1)`), so the DAC
+middle is 2^(bits-1) and silence is sent as that value:
+
+| `smisdr_format` | wire format | value range with offset | silence |
+|---|---|---|---|
+| 8 | unsigned 8 bit | 1 .. 255 | 128 |
+| 816 | 16 bit word, 8 bit value | 1 .. 255 | 128 |
+| 10 / 12 / 14 | unsigned 16 bit word, right aligned | 1 .. 2^bits-1 | 512 / 2048 / 8192 |
+
+The I/Q modes (`smisdr_iq*`) are not affected: the in-band signalling always carries 14 bit two's
+complement, and the DUC applies width and offset - the FPGA gateware, or the soft DUC of the ESP32 with
+`duc width 8|16` and `duc offset on|off` (which are kept in the ESP32, or sent with
+`smisdr_duc_commands`).
 
 ## parlioSDR: operating mode on the control port
 

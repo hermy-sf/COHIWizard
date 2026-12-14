@@ -60,7 +60,7 @@ MAX_EDGE_OF_NYQUIST = 0.95
 # --------------------------------------------------------------------------------------
 SMISDR_RATES_HZ = (5_000_000, 10_000_000, 12_500_000)
 RATE_AUTO = "auto"
-FORMAT_8 = 8                # int8 (optionally unsigned = offset binary)
+FORMAT_8 = 8                # int8 (optionally unsigned = offset binary; all formats have this option)
 FORMAT_8_IN_16 = 816        # int16 little endian, values in the 8 bit range
 FORMATS_WIDE = (10, 12, 14) # DAC bits, transferred as int16 little endian
 FORMATS = (FORMAT_8, FORMAT_8_IN_16) + FORMATS_WIDE
@@ -260,22 +260,60 @@ def build_upconverter_command(tool_path, sample_rate, center_freq, target_rate, 
     return command
 
 
+def dac_bits(sample_format):
+    """DAC bits of the sample values: 8 (also 8 bit in a 16 bit word), 10, 12 or 14"""
+    return 8 if sample_format in (FORMAT_8, FORMAT_8_IN_16) else int(sample_format)
+
+
+def offset_center(sample_format):
+    """value that is added in offset binary (unsigned DAC): half of the range, 2^(bits-1)
+    (128 at 8 bit, 512 at 10, 2048 at 12, 8192 at 14 bit). The signed values of the upconverter
+    run from -(2^(bits-1)-1) to +(2^(bits-1)-1), so the result runs from 1 to 2^bits - 1."""
+    return 1 << (dac_bits(sample_format) - 1)
+
+
+def rf_input_sample_bytes(sample_format):
+    """bytes per sample in the output of cohi_native_upconverter: int8 for 8 bit and 8-in-16,
+    int16 for 10/12/14 bit"""
+    return 2 if sample_format in FORMATS_WIDE else 1
+
+
+def rf_needs_conversion(sample_format, offset_binary):
+    """False: the output of the upconverter goes to the DAC as it is"""
+    return offset_binary or sample_format == FORMAT_8_IN_16
+
+
 def convert_rf_block(raw, sample_format, offset_binary):
-    """int8 output of the upconverter -> wire format of the DAC. Only the 8-bit-in-16-bit and
-    the unsigned 8 bit formats need a conversion; the 10/12/14 bit formats are already
-    delivered as int16 by the upconverter."""
+    """Output of the upconverter -> wire format of the DAC (whole samples only: a multiple of
+    ``rf_input_sample_bytes`` bytes).
+
+      8 bit        int8;                        offset binary: unsigned 8 bit (+128)
+      8 in 16 bit  int8 -> int16 little endian; offset binary: +128, values 0..255
+      10/12/14 bit int16 little endian;         offset binary: + 2^(bits-1), unsigned 16 bit word"""
+    if sample_format == FORMAT_8:
+        if offset_binary:
+            return np.bitwise_xor(np.frombuffer(raw, dtype=np.uint8), 0x80).tobytes()
+        return bytes(raw)
     if sample_format == FORMAT_8_IN_16:
-        return np.frombuffer(raw, dtype=np.int8).astype("<i2").tobytes()
-    if offset_binary and sample_format == FORMAT_8:
-        return np.bitwise_xor(np.frombuffer(raw, dtype=np.uint8), 0x80).tobytes()
+        values = np.frombuffer(raw, dtype=np.int8).astype(np.int16)
+        if offset_binary:
+            values = values + np.int16(offset_center(sample_format))
+        return values.astype("<i2").tobytes()
+    if offset_binary:
+        if len(raw) % 2:
+            raise ValueError("odd number of bytes in a block of 16 bit samples")
+        values = np.frombuffer(raw, dtype="<i2").astype(np.int32) + offset_center(sample_format)
+        return values.astype("<u2").tobytes()
     return bytes(raw)
 
 
 def rf_silence(sample_format, offset_binary, samples):
-    """Bytes of ``samples`` RF zero samples in the wire format (offset binary: 0x80)."""
+    """Bytes of ``samples`` RF zero samples in the wire format: 0, or the middle of the range
+    in offset binary (0x80 at 8 bit, 128 / 512 / 2048 / 8192 at 8-in-16 / 10 / 12 / 14 bit)."""
     if sample_format == FORMAT_8:
         return (b"\x80" if offset_binary else b"\x00") * samples
-    return b"\x00\x00" * samples
+    word = offset_center(sample_format) if offset_binary else 0
+    return np.full(samples, word, dtype="<u2").tobytes()
 
 
 def float_iq_to_int16(iq, gain=1.0):

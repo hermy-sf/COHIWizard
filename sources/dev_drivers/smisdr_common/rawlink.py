@@ -145,16 +145,24 @@ class RawLink:
 
     def _pump_loop(self, proc, sock):
         """upconverter stdout -> TCP data connection"""
-        passthrough = (self.sample_format in protocol.FORMATS_WIDE
-                       or (self.sample_format == protocol.FORMAT_8 and not self.offset_binary))
+        passthrough = not protocol.rf_needs_conversion(self.sample_format, self.offset_binary)
+        sample_bytes = protocol.rf_input_sample_bytes(self.sample_format)
+        carry = b""                                  # a 16 bit sample can be split between two reads
         fd = proc.stdout.fileno()
         try:
             while True:
                 raw = os.read(fd, PUMP_READ_BYTES)
                 if not raw:
                     break
-                sock.sendall(raw if passthrough
-                             else protocol.convert_rf_block(raw, self.sample_format, self.offset_binary))
+                if passthrough:
+                    sock.sendall(raw)
+                    continue
+                data = carry + raw
+                usable = len(data) // sample_bytes * sample_bytes
+                carry = data[usable:]
+                if usable:
+                    sock.sendall(protocol.convert_rf_block(data[:usable], self.sample_format,
+                                                           self.offset_binary))
         except (OSError, ValueError) as exc:
             self._fail("sending to {}:{} failed ({})".format(self.host, self.data_port, exc))
             return

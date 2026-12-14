@@ -72,12 +72,13 @@ class SmisdrControlBase(QObject):
     def config_socket(self, configparams):
         """Validates host address and settings. No connection is made here: smiSDR servers
         may accept only one connection per port, and the worker needs exactly that one."""
-        host = str(configparams.get("HostAddress", "")).strip()
-        if not host:
-            self.SigError.emit("no IP address of the smiSDR / parlioSDR given")
-            return False
         cfg = self._load_settings()
         if cfg is None:
+            return False
+        # smisdr_host (Configuration dialog) wins over the IP address field of the Player tab
+        host = cfg["host"] or str(configparams.get("HostAddress", "")).strip()
+        if not host:
+            self.SigError.emit("no IP address of the smiSDR / parlioSDR given")
             return False
         problem = self._check_settings(cfg)
         if problem:
