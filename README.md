@@ -147,8 +147,10 @@ python3 cohi_setup.py
 
 The tool asks for the installation directory (default `~/COHIWizard`), creates the virtual
 environment, installs the Python packages and opens the setup window. Missing system packages
-(python3-venv, ffmpeg, osmo-fl2k, udev rules for the FL2K dongle and the ADALM2000) are installed with
-apt after a query (root rights via sudo or pkexec). For the drivers `smisdr_raw` and
+(python3-venv, ffmpeg, udev rule for the ADALM2000) are installed with
+apt after a query (root rights via sudo or pkexec). osmo-fl2k (FL2K dongle) is built from its
+sources and installed to `/usr/local` with its udev rule (see *Troubleshooting: FL2K dongle stays
+silent* below). For the drivers `smisdr_raw` and
 `smisdr_raw_universal` it builds the up-conversion tool with `make` (g++ required). It creates the launchers `COHIWizard.sh` and
 `COHIWizard_setup.sh` and a menu entry.
 
@@ -211,18 +213,36 @@ x86-64 builds that run on every 64-bit PC. Older installations may still contain
 AVX2 and crash with *Illegal instruction* on CPUs without it (e.g. Core i 2nd/3rd generation,
 Pentium/Celeron, Core 2). Remedy:
 
-- **LINUX:** start the setup tool again. If `g++`, `make` and the osmo-fl2k development files
-  (`libosmo-fl2k-dev`) are installed, it builds the libraries optimised for your CPU; otherwise it
-  keeps the portable ones. Manually:
+- **LINUX:** start the setup tool again. If `g++`, `make` and osmo-fl2k built from its sources
+  (see below) are installed, it builds the libraries optimised for your CPU; otherwise it
+  keeps the portable ones. Libraries optimised for another CPU (e.g. a Linux on a USB stick that
+  was installed on a different computer) are replaced by the portable ones and built again.
+  Manually:
 
   ```bash
-  sudo apt install g++ make libosmo-fl2k-dev
   cd ~/COHIWizard/sources/dev_drivers/libs && make clean && make MARCH=-march=native
   cd ../ADALM2000_universal && make clean && make MARCH=-march=native
   ```
 
   A plain `make` (without `MARCH=`) builds the portable version.
 - **Windows:** update with the setup tool (start menu *COHIWizard Setup*) to get the portable DLLs.
+
+### Troubleshooting: FL2K dongle stays silent (LINUX)
+
+The package `osmo-fl2k` / `libosmo-fl2k0` of Debian and Ubuntu is version 0.1.1 from 2018. It does
+not work with Linux kernels from 5.5 on (the VGA output stays silent); this was fixed in osmo-fl2k
+in 2020. The setup tool therefore builds osmo-fl2k from the Osmocom sources and installs it to
+`/usr/local`, where it takes precedence over a package that may also be installed. Manually (as in
+the README of COHI-Player-Universal):
+
+```bash
+sudo apt install libusb-1.0-0-dev cmake git make gcc g++ pkg-config
+git clone https://gitea.osmocom.org/sdr/osmo-fl2k
+mkdir osmo-fl2k/build && cd osmo-fl2k/build
+cmake ../ -DINSTALL_UDEV_RULES=ON && make
+sudo make install && sudo ldconfig
+sudo udevadm control -R && sudo udevadm trigger
+```
 
 ## Documentation
 

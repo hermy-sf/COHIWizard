@@ -78,6 +78,13 @@ GENERATED_FILES = ["sources/config_modules.yaml"]
 LIBS_DIR = "sources/dev_drivers/libs/"
 LIBS_SOURCE_EXT = (".cpp", ".h")
 
+# Linux: osmo-fl2k is built from the Osmocom sources (as in README 4.3 of COHI-Player-Universal).
+# The packages of Debian/Ubuntu are version 0.1.1 (2018), which claims USB interface 1 of the
+# FL2000; Linux >= 5.5 refuses this and the VGA output stays silent (fixed upstream 2020).
+OSMO_FL2K_GIT = "https://gitea.osmocom.org/sdr/osmo-fl2k"
+OSMO_FL2K_BUILD_PKGS = [("cmake", "cmake"), ("git", "git"), ("make", "make"), ("gcc", "gcc"),
+                        ("g++", "g++"), ("pkg-config", "pkg-config")]
+
 # Optional tabs in tab order: (directory, module, tab name). The resampler is
 # mandatory but keeps its position in the tab order.
 MODULES = [
@@ -303,6 +310,41 @@ def osmo_fl2k_dev_present():
                          input="#include <osmo-fl2k.h>\nint main(){return 0;}\n",
                          capture_output=True, text=True)
     return res.returncode == 0
+
+
+def osmo_fl2k_state():
+    """'ok', 'old' or 'missing' for the libosmo-fl2k which the dynamic loader finds. 0.1.1 (the
+    Debian/Ubuntu package) does not work with current kernels; all later versions also have
+    fl2k_i2c_read, which 0.1.1 lacks."""
+    res = subprocess.run([sys.executable, "-c",
+                          "import ctypes; print(hasattr(ctypes.CDLL('libosmo-fl2k.so.0'), 'fl2k_i2c_read'))"],
+                         capture_output=True, text=True)
+    if res.returncode != 0:
+        return "missing"
+    return "ok" if res.stdout.strip() == "True" else "old"
+
+
+# instruction set extensions which make -march=native builds differ between CPUs
+_ISA_FLAGS = ("sse", "ssse", "avx", "fma", "bmi", "f16c", "popcnt", "abm", "lzcnt", "movbe", "aes",
+              "pclmul", "sha", "adx", "xsave", "vaes", "vpclmul", "gfni", "amx")
+
+
+def cpu_signature():
+    """fingerprint of the instruction set of this CPU: libraries built here with -march=native
+    are only valid for the same one (e.g. not after moving a Linux on a USB stick to another
+    computer)"""
+    try:
+        with open("/proc/cpuinfo") as fh:
+            for line in fh:
+                if line.startswith(("flags", "Features")):
+                    flags = line.split(":", 1)[1].split()
+                    if line.startswith("flags"):
+                        flags = [f for f in flags if f.startswith(_ISA_FLAGS)]
+                    digest = hashlib.sha1(" ".join(sorted(flags)).encode()).hexdigest()[:12]
+                    return f"{platform.machine()}:{digest}"
+    except OSError:
+        pass
+    return platform.machine()
 
 
 def py_tag(version_info=None):
@@ -683,7 +725,8 @@ def make_plan(inst, tree, modules, drivers):
     have_drivers = inst.installed_drivers()
     plan.new_drivers = [d for d in plan.drivers if d not in have_drivers]
     want = wanted_files(tree, plan.modules, plan.drivers)
-    built_libs = inst.state.get("built_libs", {})     # libraries built here with make
+    # libraries built here with make; built on another CPU: download the portable ones again
+    built_libs = inst.state.get("built_libs", {}) if inst.state.get("built_cpu") == cpu_signature() else {}
     for path, (sha, _size, _mode) in sorted(want.items()):
         local = inst.p(path)
         if os.path.isfile(local) and blob_sha(local) == sha:
@@ -1053,6 +1096,9 @@ class Installer:
                 if path.startswith(ddir) and path.count("/") == ddir.count("/") and path.endswith(".so"):
                     dirs.setdefault(ddir, set()).add(path.rsplit("/", 1)[-1])
         built = set(self.inst.state.get("built_lib_dirs", []))
+        if self.inst.state.get("built_cpu") != cpu_signature():
+            built = set()       # built on another CPU (make_plan downloaded the portable ones)
+            self.inst.state.pop("built_libs", None)
         changed = {p.rsplit("/", 1)[0] + "/" for p in plan.download}
         for rdir, libs in sorted(dirs.items()):
             local = os.path.join(self.inst.target, rdir)
@@ -1068,7 +1114,7 @@ class Installer:
             if not bad and not self._build_tools_present(rdir):
                 # optional build: no root query, the portable libraries run everywhere
                 self.ui.log(f"{rdir}: portable libraries usable on this computer; for an optimised "
-                            f"build install g++, make" + (", libosmo-fl2k-dev" if rdir == LIBS_DIR else "")
+                            f"build install g++, make" + (" and osmo-fl2k from its sources" if rdir == LIBS_DIR else "")
                             + " and start the setup again")
                 continue
             self.ui.log(f"{rdir}: building the libraries for this computer (make MARCH=-march=native)")
@@ -1103,6 +1149,7 @@ class Installer:
                     self.ui.log(f"{rdir}: the portable libraries from the repository are used")
             shutil.rmtree(backup, ignore_errors=True)
         self.inst.state["built_lib_dirs"] = sorted(built)
+        self.inst.state["built_cpu"] = cpu_signature()
         self.inst.save_state()
 
     def ensure_smisdr_tools(self, plan, tree):
@@ -1153,44 +1200,91 @@ class Installer:
                     and (rdir != LIBS_DIR or osmo_fl2k_dev_present()))
 
     def _build_tools(self, rdir):
-        """g++, make and for dev_drivers/libs the osmo-fl2k development files; missing ones
-        are installed with apt after confirmation. True if everything is present."""
+        """g++, make and for dev_drivers/libs the osmo-fl2k development files (osmo-fl2k built
+        from its sources, never the outdated libosmo-fl2k-dev package); missing ones are
+        installed after confirmation. True if everything is present."""
         pkgs = [p for p, ok in (("g++", shutil.which("g++")), ("make", shutil.which("make"))) if not ok]
-        if rdir == LIBS_DIR and (pkgs or not osmo_fl2k_dev_present()):
-            pkgs.append("libosmo-fl2k-dev")
-        if not pkgs:
-            return True
-        if not shutil.which("apt-get"):
-            self.ui.log("please install with your package manager: " + " ".join(pkgs))
-            return False
-        return self.run_root(["apt-get update", "apt-get install -y " + " ".join(pkgs)],
-                             "The DSP libraries of the drivers must be built for this computer; "
-                             "this needs: " + ", ".join(pkgs))
+        if pkgs:
+            if not shutil.which("apt-get"):
+                self.ui.log("please install with your package manager: " + " ".join(pkgs))
+                return False
+            if not self.run_root(["apt-get update", "apt-get install -y " + " ".join(pkgs)],
+                                 "The DSP libraries of the drivers must be built for this computer; "
+                                 "this needs: " + ", ".join(pkgs)):
+                return False
+        if rdir == LIBS_DIR and not osmo_fl2k_dev_present():
+            return self.build_osmo_fl2k("no development files") and osmo_fl2k_dev_present()
+        return True
 
     def _linux_packages(self, needs):
-        import ctypes.util
-        pkgs = []
         if not shutil.which("ffmpeg"):
-            pkgs.append("ffmpeg")
-        if "osmo_fl2k" in needs and not ctypes.util.find_library("osmo-fl2k"):
-            pkgs.append("libosmo-fl2k0")
-        if "osmo_fl2k_tools" in needs and not shutil.which("fl2k_file"):
-            pkgs.append("osmo-fl2k")
-        if not pkgs:
-            self.ui.log("ffmpeg / osmo-fl2k: present")
+            if not shutil.which("apt-get"):
+                msg = "please install with your package manager: ffmpeg"
+                self.ui.log(msg)
+                self.manual_steps.append(msg)
+            else:
+                self.run_root(["apt-get update", "apt-get install -y ffmpeg"],
+                              "Missing system packages: ffmpeg")
+        else:
+            self.ui.log("ffmpeg: present")
+        if "osmo_fl2k" not in needs and "osmo_fl2k_tools" not in needs:
             return
-        if not shutil.which("apt-get"):
-            msg = "please install with your package manager: " + " ".join(pkgs)
-            self.ui.log(msg)
-            self.manual_steps.append(msg)
+        state = osmo_fl2k_state()
+        if state == "ok" and ("osmo_fl2k_tools" not in needs or shutil.which("fl2k_file")):
+            self.ui.log("osmo-fl2k: present")
             return
-        cmds = ["apt-get update", "apt-get install -y " + " ".join(pkgs)]
-        if "osmo-fl2k" in pkgs or "libosmo-fl2k0" in pkgs:
-            # access to the dongle without root
-            cmds.append("printf '%s\\n' 'SUBSYSTEM==\"usb\", ATTR{idVendor}==\"1d5c\", "
-                        "ATTR{idProduct}==\"2000\", MODE=\"0666\"' > /etc/udev/rules.d/99-fl2k.rules")
-            cmds.append("udevadm control --reload-rules")
-        self.run_root(cmds, "Missing system packages: " + ", ".join(pkgs))
+        self.build_osmo_fl2k({"missing": "not installed",
+                              "old": "version 0.1.x (e.g. the Debian/Ubuntu package), the FL2K "
+                                     "dongle stays silent with current Linux kernels"}
+                             .get(state, "fl2k_file missing"))
+
+    def build_osmo_fl2k(self, reason):
+        """build osmo-fl2k from the Osmocom sources as normal user and install it to /usr/local
+        with its udev rule (access without root). A Debian/Ubuntu package which may also be
+        installed stays, the dynamic loader prefers /usr/local/lib."""
+        manual = (f"build osmo-fl2k from {OSMO_FL2K_GIT}: git clone, mkdir build, cd build, "
+                  f"cmake ../ -DINSTALL_UDEV_RULES=ON, make, sudo make install, sudo ldconfig")
+        self.ui.log(f"osmo-fl2k: {reason}; it is built from its sources")
+        pkgs = [pkg for tool, pkg in OSMO_FL2K_BUILD_PKGS if not shutil.which(tool)]
+        if not os.path.isfile("/usr/include/libusb-1.0/libusb.h"):
+            pkgs.append("libusb-1.0-0-dev")
+        if pkgs:
+            if not shutil.which("apt-get"):
+                self.ui.log("please install with your package manager: " + " ".join(pkgs))
+                self.manual_steps.append(manual)
+                return False
+            if not self.run_root(["apt-get update", "apt-get install -y " + " ".join(pkgs)],
+                                 f"osmo-fl2k (driver of the FL2K dongle) must be built from its "
+                                 f"sources ({reason}); this needs: " + ", ".join(pkgs)):
+                self.manual_steps.append(manual)
+                return False
+        src = os.path.join(self.inst.target, "osmotools", "osmo-fl2k")
+        build = os.path.join(src, "build")
+        if os.path.isdir(os.path.join(src, ".git")):
+            rc = run_logged(["git", "-C", src, "pull", "--ff-only"], self.ui.log)
+        else:
+            shutil.rmtree(src, ignore_errors=True)
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            rc = run_logged(["git", "clone", OSMO_FL2K_GIT, src], self.ui.log, heartbeat=30)
+        if rc != 0:
+            self.ui.log("osmo-fl2k: git failed (internet connection?)")
+            self.manual_steps.append(manual)
+            return False
+        os.makedirs(build, exist_ok=True)
+        if run_logged(["cmake", "../", "-DINSTALL_UDEV_RULES=ON"], self.ui.log, cwd=build) != 0 \
+                or run_logged(["make", f"-j{os.cpu_count() or 1}"], self.ui.log, cwd=build,
+                              heartbeat=30) != 0:
+            self.ui.log("osmo-fl2k: build failed")
+            self.manual_steps.append(f"cd {build} && cmake ../ -DINSTALL_UDEV_RULES=ON && make "
+                                     f"&& sudo make install && sudo ldconfig")
+            return False
+        if not self.run_root([f"cd '{build}'", "make install", "ldconfig",
+                              "(udevadm control -R && udevadm trigger || true)"],
+                             "osmo-fl2k is built and will be installed to /usr/local now."):
+            return False
+        state = osmo_fl2k_state()
+        self.ui.log(f"osmo-fl2k: installed ({state}), fl2k_file: {shutil.which('fl2k_file')}")
+        return state == "ok"
 
     def _windows_ffmpeg(self):
         # COHIWizard uses its own copy in sources\FFMPEG_WIN_DIR (ffmpeg_path in
