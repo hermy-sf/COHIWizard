@@ -1,7 +1,7 @@
 """Configuration dialog of the COHIWizard
 
 Rarely used settings (IP address of the network device, startup tab, recording path, logfile,
-UTC, spectrum monitor, test mode) live in a window of their own which looks the same
+UTC, spectrum monitor, test mode, skin) live in a window of their own which looks the same
 for all skins. If the smiSDR / parlioSDR drivers are installed the dialog also contains their
 settings (collapsed group, see dev_drivers/smisdr_common/config_panel.py).
 The layout is core/ressources/config_dialog.ui, generated with
@@ -44,6 +44,69 @@ class ConfigDialog(QtWidgets.QDialog):
         self.attached = []
         self._collapsed_size = None
         self.smisdr_panel = self._add_smisdr_panel()
+        self._add_skin_group()
+
+    # skins offered for the explicit choice: (skinindex, text)
+    SKINS = ((5, "Skin 5 (PC screen)"),
+             (2, "Skin 2 (7\" display)"),
+             (3, "Skin 3 (7\" display, variant)"))
+
+    def _add_skin_group(self):
+        """group 'Skin': normally the skin is chosen automatically (skin 2 on displays up to 7",
+        else skin 5, config_wizard.yaml: autoskin true); with the check box a skin can be chosen
+        explicitly (autoskin false, skinindex). Takes effect at the next start."""
+        group = QtWidgets.QGroupBox("Skin (appearance)")
+        lay = QtWidgets.QGridLayout(group)
+        self.checkBox_skin_manual = QtWidgets.QCheckBox("choose explicitly:")
+        self.checkBox_skin_manual.setToolTip("unchecked: automatic choice (skin 2 on displays up to 7\", else skin 5)")
+        self.comboBox_skin = QtWidgets.QComboBox()
+        # shown while the check box is off; cannot be selected in the list
+        self.comboBox_skin.addItem("automatic", None)
+        self.comboBox_skin.model().item(0).setEnabled(False)
+        for index, text in self.SKINS:
+            self.comboBox_skin.addItem(text, index)
+        self.label_skin_hint = QtWidgets.QLabel("takes effect at the next start")
+        lay.addWidget(self.checkBox_skin_manual, 0, 0)
+        lay.addWidget(self.comboBox_skin, 0, 1)
+        lay.addWidget(self.label_skin_hint, 1, 0, 1, 2)
+        layout = self.ui.verticalLayout_cfg
+        layout.insertWidget(layout.indexOf(self.ui.groupBox_cfg_general) + 1, group)
+        self.groupBox_cfg_skin = group
+        self._load_skin_setting()
+        self.checkBox_skin_manual.toggled.connect(self._save_skin_setting)
+        self.comboBox_skin.currentIndexChanged.connect(self._save_skin_setting)
+
+    def _load_skin_setting(self):
+        from auxiliaries import auxiliaries as auxi
+        err_auto, autoskin = auxi.fetch_configyaml("autoskin")
+        err_skin, skinindex = auxi.fetch_configyaml("skinindex")
+        manual = not err_auto and autoskin is False
+        for widget in (self.checkBox_skin_manual, self.comboBox_skin):
+            widget.blockSignals(True)
+        self.checkBox_skin_manual.setChecked(manual)
+        self._show_skin_choice(manual, skinindex if not err_skin else 5)
+        for widget in (self.checkBox_skin_manual, self.comboBox_skin):
+            widget.blockSignals(False)
+
+    def _show_skin_choice(self, manual, skinindex=5):
+        """combo box: the explicit skin, or 'automatic' (greyed out) without the check box"""
+        pos = self.comboBox_skin.findData(skinindex) if manual else 0
+        if pos < 1 and manual:
+            pos = self.comboBox_skin.findData(5)
+        self.comboBox_skin.setCurrentIndex(pos)
+        self.comboBox_skin.setEnabled(manual)
+
+    def _save_skin_setting(self):
+        """explicit: autoskin false and the chosen skinindex; automatic: autoskin true and
+        skinindex 5 (the skin of larger displays)"""
+        from auxiliaries import auxiliaries as auxi
+        manual = self.checkBox_skin_manual.isChecked()
+        if manual != (self.comboBox_skin.currentData() is not None):
+            self.comboBox_skin.blockSignals(True)
+            self._show_skin_choice(manual)          # checked again: skin 5 until another is chosen
+            self.comboBox_skin.blockSignals(False)
+        auxi.update_configyaml("autoskin", not manual)
+        auxi.update_configyaml("skinindex", self.comboBox_skin.currentData() if manual else 5)
 
     def _add_smisdr_panel(self):
         """settings of the smiSDR / parlioSDR drivers below the network device group; nothing
@@ -130,6 +193,7 @@ class ConfigDialog(QtWidgets.QDialog):
     def show_dialog(self):
         if self.smisdr_panel is not None:
             self.smisdr_panel.reload()        # the file may have been changed meanwhile
+        self._load_skin_setting()
         self.show()
         self.raise_()
         self.activateWindow()

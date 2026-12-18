@@ -387,7 +387,7 @@ class auxiliaries():
         return ret
     
     # keys of config_wizard.yaml that only the configuration dialog (or the user) writes
-    DIALOG_KEY_PREFIXES = ("smisdr_",)
+    DIALOG_KEY_PREFIXES = ("smisdr_", "skinindex", "autoskin")
 
     def keep_dialog_keys(metadata):
         """copy the keys of the configuration dialog (DIALOG_KEY_PREFIXES) from
