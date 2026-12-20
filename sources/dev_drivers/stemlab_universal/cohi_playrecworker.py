@@ -36,6 +36,7 @@ import numpy as np
 import yaml
 from PyQt5.QtCore import QObject, QMutex, QThread, pyqtSignal
 
+from dev_drivers import live_control
 from dev_drivers.libcheck import lib_problem
 from dev_drivers.playlist_paths import (resolve_csv_source, is_playlist, is_url,
                                         is_station_m3u, load_station_m3u,
@@ -732,6 +733,11 @@ class playrec_worker(QObject):
             self.SigError.emit("[stemlab_universal] dsp_flmod_configure_channels() failed")
             lib.dsp_flmod_destroy(handle)
             return None, None
+
+        # UDP field strength control of the stations (config: live_control_port)
+        live_control.apply(lib, "dsp_flmod_set_control_port", handle, "stemlab_universal")
+        # UDP sferics / lightning (config: live_sferics_port)
+        live_control.apply(lib, "dsp_flmod_set_sferics_port", handle, "stemlab_universal")
 
         print(f"[stemlab_universal] C++ overlay: center={center_freq/1e3:.1f} kHz, "
               f"SR={sampling_rate:.0f} Hz, ch={n_ch}")
