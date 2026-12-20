@@ -79,6 +79,38 @@ In this context the following new feature appear:
   with the mouse (address, ports, operating mode, soft DUC, RAW format, offset, limiter, upconverter) and are
   saved into `config_wizard.yaml`; see `sources/dev_drivers/smisdr_common/README.md`.
 
+- **Remote control of the field strength of every live station over UDP** (AMWaveSynth protocol, as in
+  COHI-Player-Universal): one text datagram `FREQ_HZ:GAIN` per command, e.g. `603000:0.35`, to the UDP
+  port `live_control_port` (default `8888`, all network interfaces, `0` / `off` = no control port; setting in
+  `config_wizard.yaml`). `FREQ_HZ` is the carrier of the station as in the station list (tolerance < 1 Hz),
+  `GAIN` scales carrier and modulation together: `1.0` = unchanged (start value), `0` = station off, negative
+  values count as `0`, values above `16` are limited, malformed datagrams (also `nan` / `inf`) and frequencies
+  without a station are ignored. This allows, e.g., the AMWaveSynthPropagationSimulator to open and close
+  bands around sunrise / sunset in real time. It works with all drivers that have live stations: the
+  real RF output (`fl2k_universal`, `smisdr_raw_universal`, `ADALM2000_universal`) as well as the complex I/Q output
+  (`stemlab_universal`, `smisdr_iq_universal`) - the DSP libraries mix all carriers in one complex baseband and
+  derive both outputs from it. A command is applied as a linear ramp over one DSP block (no clicks). The AGC
+  of the library follows the signal *without* field strength control, so the other stations keep their
+  level when one is lowered; with the AGC off and a manual gain high enough for the peak limiter to act, the
+  limiter keeps the sum at full scale and raises the other stations again when one is lowered (reduce the gain
+  or switch the AGC on). The gains live in the running DSP library only: every new Play starts with `1.0`, so a
+  simulator should repeat its values periodically. **The DSP libraries have to be rebuilt** (`make` in
+  `sources/dev_drivers/libs/` and in `ADALM2000_universal/`, new header `LiveControl.h`); an old library only
+  prints a note and plays without field strength control. Test:
+  `echo -n "603000:0.3" | nc -u -w0 127.0.0.1 8888`.
+
+- **Sferics (lightning) over UDP**, also in the AMWaveSynth protocol, on a second port:
+  `live_sferics_port` in `config_wizard.yaml` (default `8889`, `0` / `off` = no sferics). One datagram
+  `AMPLITUDE:DURATION_MS`, e.g. `800:12.5`, triggers a flash: a noise burst with an exponentially decaying
+  envelope (fall to 1 % after `DURATION_MS`). `AMPLITUDE/128` is the peak value of the noise relative to a
+  station carrier at gain 1.0, as in the COHI-Player. The burst is complex noise, so the real RF output and the
+  complex I/Q output carry the same noise level; it is not scaled by the field strength of the stations. It is
+  added after the level control (AGC / clip guard), so a flash does not duck the stations; very strong
+  flashes are limited to full scale, like in the Player. `AMPLITUDE <= 0`, negative durations, `nan` / `inf`
+  and malformed datagrams are ignored, `AMPLITUDE` is limited to `1e6`; a new flash replaces a running one.
+  Same drivers and same rebuild of the DSP libraries as for the field strength control. Test:
+  `echo -n "800:12.5" | nc -u -w0 127.0.0.1 8889`.
+
 - **New GUI appearance of the Player** with universal drivers, audio modulator, audio station lists
   and a mixer slider for the level of the audio carriers.
 - **Station lists as extended m3u:** besides the csv format, one m3u file can hold all stations
