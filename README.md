@@ -1,10 +1,7 @@
 # COHIWizard
 
-> **Branch `cohiwizard_v2.3` – current, recommended version (v2.3).**
-> This branch contains COHIWizard v2.3, the version recommended on the COHIRADIA webpage. The branch
-> `main` still contains the previous version v2.2 and will be updated later. Bug reports on v2.3 are
-> welcome. See also the description on the COHIRADIA webpage:
-> [Software – COHIWizard](https://www.cohiradia.org/en/docs/documentation/software/#cohiwizard).
+> **Dev-Branch `cohiwizard_v2.4` – current stable version (v2.3).**
+> This branch contains COHIWizard v2.4 developer version.
 
 COHIWizard is an application for the playback, recording, analysis and processing of broadband RF
 signals. Its main purpose is archiving AM radio bands like LW, MW, SW and VLF in the context of
@@ -14,8 +11,7 @@ the format used by most software defined radios (SDR).
 
 Suitable recordings can be played back into historic radio receivers with an external antenna jack:
 all transmitters active at the time of the recording can then be tuned through and listened to on
-the radio. Information on hardware setup and an archive with many recordings from 2006 on can be
-found on the [COHIRADIA webpage](https://www.cohiradia.org/en/).
+the radio. Information on hardware can be found on the [COHIRADIA webpage](https://www.cohiradia.org/en/).
 
 ## Supported hardware
 
@@ -41,43 +37,7 @@ Each device is operated by a driver in `sources/dev_drivers`:
   FPGA or in the software DUC of the ESP32P4) and `smisdr_raw` (finished RF samples, up-conversion on
   the PC). Play only. Settings, operating modes of parlioSDR (v2) and tests: [`sources/dev_drivers/smisdr_common/README.md`](sources/dev_drivers/smisdr_common/README.md).
 
-## What is new in v2.3
-
-- **New installation:** Windows installer and setup tool `cohi_setup.py` (Windows and LINUX), which
-  download the program directly from GitHub, manage modules and drivers and perform updates. The
-  zip file with `SDR_COHIWizard_v2.x.exe` is no longer used.
-  
-- **New driver architecture** with universal drivers. These now offer the following capabilities in addition to simply playing classic recordings
-in WAV format:
-- Playing any number of web radio streams from the Internet on an equal number of user-defined frequencies on the connected radio
-
-- Playing custom-compiled spectra with any number of transmission frequencies, onto which audio content from your own playlists. The audio sources can be local music files or audio sources accessible on the web.
-
-This last feature is particularly interesting for the jukebox concept of COHIRADIA: Previously, artificially mixed spectra had to be
-generated as standard WAV files using a synthesizer tool (COHIWizard) and stored locally. With the new
-method, the spectra are generated at the moment of playback but are not permanently stored on the hard drive.
-The advantages are obvious:
-
-(1) No disk space is consumed by the typically very large IQ-WAV files
-(2) Nothing is stored permanently, which helps where streaming an audio source is permitted but
-downloading is not. Copyright still applies, e.g. to public playback; see the notes on the
-[COHIRADIA Jukebox page](https://www.cohiradia.org/en/archiv/jukebox/#station-lists).
-
-This also opens up enormous new possibilities for expanding the “jukebox.” For example, archival recordings can now be played in international media libraries as long as they are publicly accessible via streaming on the web. Using the new module 'Station Editor' in COHIWizard, every user can create their own playlists and play them on their own radios.
-
-The new drivers even make it possible to mix “real” recordings with historical spectra and individual carriers with your own content.
-
-In this context the following new feature appear:
-
-- **smiSDR / parlioSDR drivers** (`smisdr_iq`, `smisdr_raw` and the live variants
-  `smisdr_iq_universal`, `smisdr_raw_universal`): IQ playback in the two operating modes of these
-  devices (in-band signalling for the DUC, or RF samples with up-conversion on the PC). With
-  parlioSDR the driver switches the operating mode on the control port by itself. A peak limiter
-  protects the DAC stage against overload by the AVC.
-
-- **smiSDR / parlioSDR settings in the Configuration dialog:** the options of these drivers can be set
-  with the mouse (address, ports, operating mode, soft DUC, RAW format, offset, limiter, upconverter) and are
-  saved into `config_wizard.yaml`; see `sources/dev_drivers/smisdr_common/README.md`.
+## What is new in v2.4
 
 - **Remote control of the field strength of every live station over UDP** (AMWaveSynth protocol, as in
   COHI-Player-Universal): one text datagram `FREQ_HZ:GAIN` per command, e.g. `603000:0.35`, to the UDP
@@ -110,28 +70,6 @@ In this context the following new feature appear:
   and malformed datagrams are ignored, `AMPLITUDE` is limited to `1e6`; a new flash replaces a running one.
   Same drivers and same rebuild of the DSP libraries as for the field strength control. Test:
   `echo -n "800:12.5" | nc -u -w0 127.0.0.1 8889`.
-
-- **New GUI appearance of the Player** with universal drivers, audio modulator, audio station lists
-  and a mixer slider for the level of the audio carriers.
-- **Station lists as extended m3u:** besides the csv format, one m3u file can hold all stations
-  (`#PLAYLIST`, `#EXTGRP` frequency, `#EXTPARAM_BW` bandwidth) with their titles and global
-  parameters (prefix, LO, sample rate, silence between titles, modulation depth). The format is
-  selected with `modulator_playlist_mode: m3u|csv` in `config_wizard.yaml` (default `m3u`). Station lists are
-  checked when they are loaded; in the mode *IQ band and audio modulator* all carriers must lie in
-  the band of the IQ file.
-- **New tab 'Station Editor'** (optional module) for creating and editing m3u station lists:
-  stations table, titles per station (files, web addresses, drag & drop), global parameters,
-  check of the list and 'Load into Player'.
-- **GUI:** skin 5 as scalable default for PC screens, skins 2 and 3 for 7" displays (e.g. Raspberry
-  Pi); a configuration dialog for rarely used settings; elapsed / total time display; a startup
-  notice while the SDR device is starting.
-- **Player:** jumps and file length from the true file size (also files > 4 GB and `*.dat` files),
-  click into the scroll bar to jump; opening another file while playing stops the old one and starts
-  the new one; robust parsing of wav headers with additional chunks.
-- **WAV header editor:** button 'Overwrite Header' (shortcut Alt+H) instead of the entry in the
-  File menu.
-
-Details are given in the user manual (see [Documentation](#documentation)).
 
 ## Installation
 
@@ -304,8 +242,8 @@ sudo udevadm control -R && sudo udevadm trigger
 
 ## Branches
 
-- `cohiwizard_v2.3`: current, recommended version v2.3 (this branch); default branch of the setup tool.
-- `main`: previous version v2.2 (will be updated later).
+- `cohiwizard_v2.4`: current developer version; 
+- `cohiwizard_v2.3`: current, recommended version v2.3 ; 
 
 ## License
 
