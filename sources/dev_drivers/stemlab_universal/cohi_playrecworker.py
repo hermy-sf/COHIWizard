@@ -738,6 +738,8 @@ class playrec_worker(QObject):
         live_control.apply(lib, "dsp_flmod_set_control_port", handle, "stemlab_universal")
         # UDP sferics / lightning (config: live_sferics_port)
         live_control.apply(lib, "dsp_flmod_set_sferics_port", handle, "stemlab_universal")
+        # UDP band noise floor (config: live_noise_port)
+        live_control.apply(lib, "dsp_flmod_set_noise_port", handle, "stemlab_universal")
 
         print(f"[stemlab_universal] C++ overlay: center={center_freq/1e3:.1f} kHz, "
               f"SR={sampling_rate:.0f} Hz, ch={n_ch}")

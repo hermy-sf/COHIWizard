@@ -266,6 +266,7 @@ struct DspWorkerFLMod {
     std::vector<AudioChanRT>  audio_rt;
     LiveGainControl           live_gain;      /* UDP field strength control (LiveControl.h) */
     LiveSferics               live_sferics;   /* UDP lightning / sferics (LiveControl.h) */
+    LiveNoise                 live_noise;     /* UDP band noise floor (LiveControl.h) */
     float                     audio_rate    = 25000.f;
     float                     audio_mix_lvl = 1.0f;
 
@@ -438,6 +439,7 @@ void DspWorkerFLMod::close_audio_sockets()
 {
     live_gain.stop();
     live_sferics.stop();
+    live_noise.stop();
     for (auto& rt : audio_rt) {
         if (rt.udp_fd >= 0) { _sock_close(rt.udp_fd); rt.udp_fd = -1; }
     }
@@ -747,12 +749,13 @@ void DspWorkerFLMod::run_modulator()
             current_gain_fast = fminf(gainValue.load() * GAIN_SCALE / 32767.f, block_safe);
         }
 
-        /* Sferics (lightning): added after the level control, limited to full scale */
-        live_sferics.poll();
-        if (live_sferics.active()) {
+        /* Noise floor and sferics (lightning): added after the level control, limited to full scale */
+        {
             const float g_use = fmaxf(current_gain_fast, fminf(prev_block_gain, block_safe));
-            live_sferics.add(x.data(), DSP_BLOCK, sferics_unit(),
-                             (bitScale - 1.f) / (g_use * 32767.f + 1e-9f));
+            const float lim   = (bitScale - 1.f) / (g_use * 32767.f + 1e-9f);
+            live_noise.add(x.data(), DSP_BLOCK, sferics_unit(), lim);
+            live_sferics.poll();
+            if (live_sferics.active()) live_sferics.add(x.data(), DSP_BLOCK, sferics_unit(), lim);
         }
 
         /* Upsample basebandRate → targetRate + LUT NCO + int8 output
@@ -1086,6 +1089,15 @@ int dsp_flmod_set_control_port(DspFLModHandle h, int port)
 
 /* UDP lightning (sferics, "AMPLITUDE:DURATION_MS", see LiveControl.h): call after
  * dsp_flmod_configure(_channels).  port <= 0 switches it off.  Returns 1 if the receiver runs. */
+/* UDP band noise floor (see LiveControl.h): call after dsp_flmod_configure(_channels).
+ * port <= 0 switches it off.  Returns 1 if the receiver runs. */
+int dsp_flmod_set_noise_port(DspFLModHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerFLMod*>(h);
+    return w->live_noise.start(port, (double)w->basebandRate, (double)w->centerFreq, "fl2k_fast_mod") ? 1 : 0;
+}
+
 int dsp_flmod_set_sferics_port(DspFLModHandle h, int port)
 {
     if (!h) return 0;
@@ -1192,10 +1204,15 @@ int dsp_flmod_pull_iq(DspFLModHandle h, float* iq_out, int n_complex)
     const float block_safe = 1.0f / (w->pull_slow_peak * 1.05f + 1e-4f);
     g = fminf(g, block_safe);
 
-    /* Sferics (lightning): added after the level control, limited to full scale (|out| <= 1) */
-    w->live_sferics.poll();
-    if (w->live_sferics.active())
-        w->live_sferics.add(w->pull_x.data(), (size_t)n_complex, w->sferics_unit(), 1.0f / (g + 1e-9f));
+    /* Noise floor and sferics (lightning): added after the level control, limited to full scale
+     * (|out| <= 1) */
+    {
+        const float lim = 1.0f / (g + 1e-9f);
+        w->live_noise.add(w->pull_x.data(), (size_t)n_complex, w->sferics_unit(), lim);
+        w->live_sferics.poll();
+        if (w->live_sferics.active())
+            w->live_sferics.add(w->pull_x.data(), (size_t)n_complex, w->sferics_unit(), lim);
+    }
 
     for (int k = 0; k < n_complex; ++k) {
         iq_out[2*k]   = g * w->pull_x[k].re;

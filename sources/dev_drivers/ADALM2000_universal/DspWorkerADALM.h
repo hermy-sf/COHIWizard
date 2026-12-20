@@ -95,6 +95,12 @@ int  dsp_adlm_set_control_port(DspADLMHandle h, int port);
  * station carrier at gain 1.0.  port <= 0: off.  Returns 1 if the UDP receiver is running. */
 int  dsp_adlm_set_sferics_port(DspADLMHandle h, int port);
 
+/* UDP band noise floor, AMWaveSynth protocol "SNR_DB[:BW_KHZ[:TILT 0|1]]" or "off" (see
+ * LiveControl.h): SNR of a station carrier at gain 1.0 in BW_KHZ (default 9), TILT 1 = ITU-R P.372
+ * man-made noise.  Call after the stations were configured.  port <= 0: off.
+ * Returns 1 if the UDP receiver is running. */
+int  dsp_adlm_set_noise_port(DspADLMHandle h, int port);
+
 int  dsp_adlm_is_running(DspADLMHandle h);
 void dsp_adlm_seek(DspADLMHandle h, int64_t byte_pos, int whence);
 /* Format of raw .dat/.raw IQ files without RIFF header (samples from byte 216,

@@ -44,7 +44,7 @@ The live stations can be changed in real time with the AMWaveSynth protocol (`FR
 `dev_drivers/live_control.py`. It sits in the shared engine (`libdspflmod`), so it applies to
 `smisdr_iq_universal` (complex) and `smisdr_raw_universal` (real) alike.
 
-The sferics (lightning, `AMPLITUDE:DURATION_MS` to `live_sferics_port`, default `8889`) work the same way.
+The sferics (lightning, `AMPLITUDE:DURATION_MS` to `live_sferics_port`, default `8889`) work the same way, as does the noise floor (`SNR_DB[:BW_KHZ[:TILT]]` or `off` to `live_noise_port`, default `8890`).
 
 ## Settings in the Configuration dialog
 

@@ -876,6 +876,7 @@ class playrec_worker(QObject):
                 # UDP field strength control of the stations (config: live_control_port)
                 live_control.apply(LIB, "dsp_fl2k_set_control_port", handle, "fl2k_universal")
                 live_control.apply(LIB, "dsp_fl2k_set_sferics_port", handle, "fl2k_universal")
+                live_control.apply(LIB, "dsp_fl2k_set_noise_port", handle, "fl2k_universal")
                 LIB.dsp_fl2k_prefill_audio(handle, ctypes.c_int(5000))
 
         # Callbacks
@@ -1096,6 +1097,7 @@ class playrec_worker(QObject):
                 # UDP field strength control of the stations (config: live_control_port)
                 live_control.apply(LIB, "dsp_flmod_set_control_port", handle, "fl2k_universal")
                 live_control.apply(LIB, "dsp_flmod_set_sferics_port", handle, "fl2k_universal")
+                live_control.apply(LIB, "dsp_flmod_set_noise_port", handle, "fl2k_universal")
                 LIB.dsp_flmod_prefill(handle, ctypes.c_int(5000))
 
         # Callbacks

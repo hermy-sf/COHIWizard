@@ -22,6 +22,17 @@
  *
  * The receiver thread is stopped by stop() / the destructor; start() may be called again.
  *
+ * LiveNoise (third class, own UDP port, default 8890) is the band noise floor in the AMWaveSynth
+ * protocol:  "SNR_DB[:BW_KHZ[:TILT]]"  or  "off".  SNR_DB = carrier to noise ratio of an unmodulated
+ * station carrier at gain 1.0 within the reference bandwidth BW_KHZ (default 9); >= 100 = off,
+ * limited to -20.  The noise is white (Gaussian approximation) over the whole generated band.
+ * TILT 0 = white (default), 1 = ITU-R P.372 man-made noise: power density ~ f^-2.77 modelled
+ * as two one-pole low passes at 150 kHz / 400 kHz on the ABSOLUTE RF frequency, SNR is valid at
+ * 1 MHz.  Complex baseband (all I/Q outputs and the IQ-file modes): complex FIR around the LO;
+ * real output signal (ADALM audio-only mode): the two one-pole filters directly.
+ * Like the sferics it is added after the level control and limited to full scale, and it is
+ * not scaled by the field strength of the stations.
+ *
  * LiveSferics (second class, own UDP port, default 8889) simulates lightning (sferics) in the
  * AMWaveSynth protocol:  one ASCII datagram  "AMPLITUDE:DURATION_MS"   e.g. "800:12.5".
  * A flash is a noise burst with an exponentially decaying envelope (fall to 1 % after DURATION_MS).
@@ -59,6 +70,10 @@
 #  include <netinet/in.h>
 #  include <arpa/inet.h>
 #  include <unistd.h>
+#endif
+
+#ifndef M_PI
+#  define M_PI 3.14159265358979323846
 #endif
 
 #ifndef LIVE_GAIN_MAX
@@ -153,6 +168,12 @@ private:
 inline bool only_blank(const char* p) {
     while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
     return *p == '\0';
+}
+
+/* "off" (any case), nothing but white space behind it */
+inline bool is_off(const char* s) {
+    return (s[0] == 'o' || s[0] == 'O') && (s[1] == 'f' || s[1] == 'F') &&
+           (s[2] == 'f' || s[2] == 'F') && only_blank(s + 3);
 }
 
 /* "A:B" -> true if well formed (both numbers, nothing else) */
@@ -376,4 +397,227 @@ private:
     const char*          tag_   = "sferics";
     int                  logged_ = 0;                                  /* receiver thread only */
     live_udp::Listener   udp_;
+};
+
+/* ======================================================================================== */
+
+class LiveNoise {
+public:
+    LiveNoise() = default;
+    ~LiveNoise() { stop(); }
+    LiveNoise(const LiveNoise&) = delete;
+    LiveNoise& operator=(const LiveNoise&) = delete;
+
+    /* UDP receiver on `port` (all interfaces); port <= 0: off.  `rate` = sample rate of the mixer,
+     * `lo` = absolute RF frequency of the baseband centre in Hz (0 for a real signal that is
+     * generated directly on the RF frequency).  Both may be changed with set_rate_lo().
+     * Returns true if the receiver runs. */
+    bool start(int port, double rate, double lo, const char* tag) {
+        stop();
+        tag_ = tag ? tag : "noise";
+        set_rate_lo(rate, lo);
+        pend_snr_.store(1000.0, std::memory_order_relaxed);
+        gen_.fetch_add(1, std::memory_order_release);              /* = off */
+        if (port <= 0) return false;
+        if (!udp_.start(port, tag_, [this](const char* text) { on_datagram(text); })) return false;
+        std::fprintf(stderr, "[%s] noise port UDP %d ready (format SNR_DB[:BW_KHZ[:TILT 0|1]] or off)\n",
+                     tag_, port);
+        return true;
+    }
+
+    void stop() { udp_.stop(); }
+    bool running() const { return udp_.running(); }
+
+    /* mixer rate / LO (DSP thread, or while no mixing runs) */
+    void set_rate_lo(double rate, double lo) { rate_ = rate > 1.0 ? rate : 1.0; lo_ = lo; }
+
+    /* ---- DSP thread only ------------------------------------------------------------------ */
+
+    /* Add the noise to n samples of x.  `unit` = amplitude of a station carrier with gain 1.0 in the
+     * signal, `lim` = largest magnitude allowed at this point (see LiveSferics::add).  real_only:
+     * the engine uses only the real part of x (real signal on the RF frequency).  Sample type T needs
+     * the members re and im. */
+    template <class T>
+    void add(T* x, size_t n, float unit, float lim, bool real_only = false) {
+        if (gen_.load(std::memory_order_acquire) == 0 && !enabled_) return;     /* never commanded */
+        refresh(real_only);
+        if (!enabled_ || unit <= 0.0f) return;
+        const float sig = factor_ * unit;
+        for (size_t k = 0; k < n; ++k) {
+            if (real_only) {
+                float v = shape(gauss() * sig);
+                float r = x[k].re + v;
+                x[k].re = r > lim ? lim : (r < -lim ? -lim : r);
+            } else {
+                float wi, wq;
+                next(wi, wq);
+                x[k].re += wi * sig;
+                x[k].im += wq * sig;
+                const float m2 = x[k].re * x[k].re + x[k].im * x[k].im;
+                if (m2 > lim * lim) {
+                    const float f = lim / sqrtf(m2);
+                    x[k].re *= f;  x[k].im *= f;
+                }
+            }
+        }
+    }
+
+    /* Test / diagnostic: current noise factor (sigma per component relative to carrier 1.0) */
+    float factor() const { return enabled_ ? factor_ : 0.0f; }
+
+    /* number of taps of the complex tilt FIR (odd; more = more exact, more CPU) */
+    static constexpr int TAPS = 17;
+
+private:
+    static constexpr double FC1_HZ = 150000.0, FC2_HZ = 400000.0, REF_HZ = 1000000.0;
+    static constexpr int    MASK   = 31;        /* history ring, >= TAPS, 2^n - 1 */
+
+    /* power density of the model (f = absolute RF frequency), normalised to 1 MHz */
+    static double shape_db(double f) {
+        auto h2 = [](double x) {
+            return 1.0 / ((1.0 + (x / FC1_HZ) * (x / FC1_HZ)) * (1.0 + (x / FC2_HZ) * (x / FC2_HZ)));
+        };
+        return h2(std::fabs(f)) / h2(REF_HZ);
+    }
+
+    /* |H(f)|^2 of the digital one-pole low pass y += a*(x-y) at the sample rate fs */
+    static double onepole_h2(double a, double f, double fs) {
+        const double b = 1.0 - a, w = 2.0 * M_PI * f / fs;
+        return (a * a) / (1.0 + b * b - 2.0 * b * std::cos(w));
+    }
+
+    /* complex FIR: magnitude sqrt(g(lo + f_bb)) over the baseband -fs/2..fs/2, linear phase,
+     * Hamming window (frequency sampling design) */
+    void design(double lo, double fs) {
+        const int K = 512, N = TAPS;
+        const double c = 0.5 * (N - 1);
+        std::vector<double> mag(K);
+        for (int k = 0; k < K; ++k)
+            mag[k] = std::sqrt(shape_db(lo + (k - K / 2) * fs / K));
+        for (int n = 0; n < N; ++n) {
+            double re = 0.0, im = 0.0;
+            for (int k = 0; k < K; ++k) {
+                const double ph = 2.0 * M_PI * (k - K / 2) * (n - c) / K;
+                re += mag[k] * std::cos(ph);
+                im += mag[k] * std::sin(ph);
+            }
+            const double w = 0.54 - 0.46 * std::cos(2.0 * M_PI * n / (N - 1));
+            tap_re_[n] = static_cast<float>(w * re / K);
+            tap_im_[n] = static_cast<float>(w * im / K);
+        }
+    }
+
+    /* take over a new command or a changed rate / LO / signal type */
+    void refresh(bool real_only) {
+        const uint32_t g = gen_.load(std::memory_order_acquire);
+        if (g == seen_gen_ && rate_ == c_rate_ && lo_ == c_lo_ && real_only == c_real_) return;
+        seen_gen_ = g; c_rate_ = rate_; c_lo_ = lo_; c_real_ = real_only;
+
+        double snr = pend_snr_.load(std::memory_order_relaxed);
+        double bw  = pend_bw_.load(std::memory_order_relaxed);
+        tilt_      = pend_tilt_.load(std::memory_order_relaxed) != 0;
+        enabled_   = snr < 100.0;
+        if (!enabled_) { tilt_ = false; return; }
+        if (snr < -20.0) snr = -20.0;
+        if (bw < 0.1) bw = 0.1;
+
+        /* white noise over the mixer bandwidth -> power in bw_khz taken out
+         * (complex baseband sigma(I) = sigma(Q) = sqrt(fs/(2 bw)), real signal sqrt(fs/(4 bw))) */
+        double f = std::sqrt(rate_ / ((real_only ? 4.0 : 2.0) * bw * 1000.0)) * std::pow(10.0, -snr / 20.0);
+        if (tilt_) {
+            if (real_only) {
+                double a1 = 1.0 - std::exp(-2.0 * M_PI * FC1_HZ / rate_);
+                double a2 = 1.0 - std::exp(-2.0 * M_PI * FC2_HZ / rate_);
+                a1_ = static_cast<float>(std::min(1.0, std::max(1e-6, a1)));
+                a2_ = static_cast<float>(std::min(1.0, std::max(1e-6, a2)));
+                const double ref = std::min(REF_HZ, 0.45 * rate_);
+                f /= std::sqrt(onepole_h2(a1_, ref, rate_) * onepole_h2(a2_, ref, rate_));
+                s1_ = s2_ = 0.0f;
+            } else {
+                design(lo_, rate_);                   /* normalisation (g(1 MHz) = 1) is in the design */
+            }
+        }
+        factor_ = static_cast<float>(f);
+        if (!logged_) {
+            std::fprintf(stderr, "[%s] first noise command: SNR %.1f dB in %.1f kHz (%s)\n", tag_, snr, bw,
+                         tilt_ ? "P.372 tilt, SNR at 1 MHz" : "white");
+            logged_ = true;
+        }
+    }
+
+    /* real signal: tilt = two cascaded one-pole low passes */
+    float shape(float x) {
+        if (!tilt_) return x;
+        s1_ += a1_ * (x - s1_);
+        s2_ += a2_ * (s1_ - s2_);
+        return s2_;
+    }
+
+    /* complex noise value, sigma 1 per component (white), tilted: FIR */
+    void next(float& i_out, float& q_out) {
+        const float wi = gauss(), wq = gauss();
+        if (!tilt_) { i_out = wi; q_out = wq; return; }
+        hpos_ = (hpos_ + 1) & MASK;
+        h_re_[hpos_] = wi;
+        h_im_[hpos_] = wq;
+        float yr = 0.0f, yi = 0.0f;
+        for (int n = 0; n < TAPS; ++n) {
+            const unsigned idx = (hpos_ - n) & MASK;
+            yr += tap_re_[n] * h_re_[idx] - tap_im_[n] * h_im_[idx];
+            yi += tap_re_[n] * h_im_[idx] + tap_im_[n] * h_re_[idx];
+        }
+        i_out = yr;  q_out = yi;
+    }
+
+    /* normal distributed (sigma 1): sum of 4 uniform bytes of a Xorshift32 (sigma of the sum 147.8, mean 510) */
+    float gauss() {
+        prng_ ^= prng_ << 13;
+        prng_ ^= prng_ >> 17;
+        prng_ ^= prng_ << 5;
+        int32_t s = static_cast<int32_t>(prng_ & 0xFF) + static_cast<int32_t>((prng_ >> 8) & 0xFF)
+                  + static_cast<int32_t>((prng_ >> 16) & 0xFF) + static_cast<int32_t>(prng_ >> 24);
+        return static_cast<float>(s - 510) * (1.0f / 147.8f);
+    }
+
+    void on_datagram(const char* text) {
+        while (*text == ' ' || *text == '\t') ++text;
+        if (live_udp::is_off(text)) {
+            pend_snr_.store(1000.0, std::memory_order_relaxed);
+            gen_.fetch_add(1, std::memory_order_release);
+            std::fprintf(stderr, "[%s] noise floor off\n", tag_);
+            return;
+        }
+        double v[3] = {0.0, 9.0, 0.0};
+        int cnt = 0;
+        const char* p = text;
+        for (;;) {
+            char* end = nullptr;
+            const double x = std::strtod(p, &end);
+            if (end == p || !live_udp::finite_bits(x)) return;           /* malformed -> ignore */
+            v[cnt++] = x;
+            if (*end == ':' && cnt < 3) { p = end + 1; continue; }
+            if (!live_udp::only_blank(end)) return;
+            break;
+        }
+        pend_snr_.store(v[0], std::memory_order_relaxed);
+        pend_bw_.store(v[1], std::memory_order_relaxed);
+        pend_tilt_.store((cnt >= 3 && v[2] > 0.5) ? 1 : 0, std::memory_order_relaxed);
+        gen_.fetch_add(1, std::memory_order_release);                    /* written last = "go" */
+    }
+
+    std::atomic<double>   pend_snr_{1000.0}, pend_bw_{9.0};
+    std::atomic<int>      pend_tilt_{0};
+    std::atomic<uint32_t> gen_{0};
+    double      rate_ = 1.0e6, lo_ = 0.0;
+    /* DSP thread only */
+    uint32_t    seen_gen_ = 0;
+    double      c_rate_ = -1.0, c_lo_ = -1.0;
+    bool        c_real_ = false, enabled_ = false, tilt_ = false, logged_ = false;
+    float       factor_ = 0.0f, a1_ = 1.0f, a2_ = 1.0f, s1_ = 0.0f, s2_ = 0.0f;
+    float       tap_re_[TAPS] = {}, tap_im_[TAPS] = {};
+    float       h_re_[MASK + 1] = {}, h_im_[MASK + 1] = {};
+    unsigned    hpos_ = 0;
+    uint32_t    prng_ = 0x9E3779B9u;
+    const char* tag_ = "noise";
+    live_udp::Listener udp_;
 };

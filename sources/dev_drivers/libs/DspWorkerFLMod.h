@@ -102,6 +102,12 @@ int  dsp_flmod_set_control_port(DspFLModHandle h, int port);
  * station carrier at gain 1.0.  port <= 0: off.  Returns 1 if the UDP receiver is running. */
 int  dsp_flmod_set_sferics_port(DspFLModHandle h, int port);
 
+/* UDP band noise floor, AMWaveSynth protocol "SNR_DB[:BW_KHZ[:TILT 0|1]]" or "off" (see
+ * LiveControl.h): SNR of a station carrier at gain 1.0 in BW_KHZ (default 9), TILT 1 = ITU-R P.372
+ * man-made noise.  Call after the stations were configured.  port <= 0: off.
+ * Returns 1 if the UDP receiver is running. */
+int  dsp_flmod_set_noise_port(DspFLModHandle h, int port);
+
 int  dsp_flmod_is_running(DspFLModHandle h);
 int  dsp_flmod_check_device(void);
 

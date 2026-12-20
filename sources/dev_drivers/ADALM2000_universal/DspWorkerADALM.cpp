@@ -316,6 +316,7 @@ struct DspWorkerADALM {
     std::vector<AudioChanRT>  audio_rt;
     LiveGainControl           live_gain;      /* UDP field strength control (LiveControl.h) */
     LiveSferics               live_sferics;   /* UDP lightning / sferics (LiveControl.h) */
+    LiveNoise                 live_noise;     /* UDP band noise floor (LiveControl.h) */
     float                     audio_rate    = 25000.f;
     std::atomic<float>        audio_mix_lvl {1.0f};
     float                     audio_gain_cur = 0.f;   /* carrier gain at end of last block */
@@ -367,6 +368,7 @@ void DspWorkerADALM::close_audio_sockets()
 {
     live_gain.stop();
     live_sferics.stop();
+    live_noise.stop();
     for (auto& rt : audio_rt) {
         if (rt.udp_fd >= 0) { _sock_close(rt.udp_fd); rt.udp_fd = -1; }
     }
@@ -376,6 +378,7 @@ void DspWorkerADALM::close_audio_sockets()
 void DspWorkerADALM::setup_audio_for_file(uint32_t sr)
 {
     live_sferics.set_rate((double)sr);      /* envelope of the sferics runs at the mixer rate */
+    live_noise.set_rate_lo((double)sr, (double)shiftFreq);   /* noise level / tilt refer to rate and LO */
     if (audio_rt.empty()) return;
     float ba = audio_mix_lvl.load() / sqrtf((float)audio_rt.size());
     audio_gain_cur = ba;
@@ -806,11 +809,14 @@ std::string DspWorkerADALM::process_file(const std::string& path)
 
                 const float ramp_start = fminf(prev_block_gain, block_safe);
 
-                /* Sferics (lightning): added after the level control, limited to full scale */
-                live_sferics.poll();
-                if (live_sferics.active())
-                    live_sferics.add(x.data(), DSP_BLOCK, audio_gain_cur,
-                                     (bitScale - 1.f) / (fmaxf(current_gain_fast, ramp_start) + 1e-9f));
+                /* Noise floor and sferics (lightning): added after the level control,
+                 * limited to full scale */
+                {
+                    const float lim = (bitScale - 1.f) / (fmaxf(current_gain_fast, ramp_start) + 1e-9f);
+                    live_noise.add(x.data(), DSP_BLOCK, audio_gain_cur, lim);
+                    live_sferics.poll();
+                    if (live_sferics.active()) live_sferics.add(x.data(), DSP_BLOCK, audio_gain_cur, lim);
+                }
                 const float gain_ramp_step = (current_gain_fast - ramp_start)
                                              / (float)(DSP_BLOCK * n_interp);
                 float gain_ramp = ramp_start;
@@ -987,12 +993,14 @@ void DspWorkerADALM::run_dsp_audioonly()
 
         const float ramp_start     = fminf(prev_block_gain, block_safe);
 
-        /* Sferics (lightning): added after the level control, limited to full scale
-         * (this loop outputs the real part only) */
-        live_sferics.poll();
-        if (live_sferics.active())
-            live_sferics.add(x.data(), DSP_BLOCK, audio_gain_cur,
-                             (bitScale - 1.f) / (fmaxf(current_gain_fast, ramp_start) + 1e-9f), true);
+        /* Noise floor and sferics (lightning): added after the level control, limited to
+         * full scale (this loop outputs the real part only) */
+        {
+            const float lim = (bitScale - 1.f) / (fmaxf(current_gain_fast, ramp_start) + 1e-9f);
+            live_noise.add(x.data(), DSP_BLOCK, audio_gain_cur, lim, true);
+            live_sferics.poll();
+            if (live_sferics.active()) live_sferics.add(x.data(), DSP_BLOCK, audio_gain_cur, lim, true);
+        }
         const float gain_ramp_step = (current_gain_fast - ramp_start) / (float)DSP_BLOCK;
         float       gain_ramp      = ramp_start;
 
@@ -1283,6 +1291,15 @@ int dsp_adlm_set_control_port(DspADLMHandle h, int port)
 
 /* UDP lightning (sferics, "AMPLITUDE:DURATION_MS", see LiveControl.h): call after
  * dsp_adlm_configure_audio.  port <= 0 switches it off.  Returns 1 if the receiver runs. */
+/* UDP band noise floor (see LiveControl.h): call after dsp_adlm_configure_audio.
+ * port <= 0 switches it off.  Returns 1 if the receiver runs. */
+int dsp_adlm_set_noise_port(DspADLMHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerADALM*>(h);
+    return w->live_noise.start(port, 1.0e6, (double)w->shiftFreq, "ADALM2000_univ") ? 1 : 0;   /* rate: set per file */
+}
+
 int dsp_adlm_set_sferics_port(DspADLMHandle h, int port)
 {
     if (!h) return 0;

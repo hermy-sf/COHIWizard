@@ -1037,6 +1037,7 @@ class playrec_worker(QObject):
                 # UDP field strength control of the stations (config: live_control_port)
                 live_control.apply(_lib_adlm, "dsp_adlm_set_control_port", handle, "ADALM2000_universal")
                 live_control.apply(_lib_adlm, "dsp_adlm_set_sferics_port", handle, "ADALM2000_universal")
+                live_control.apply(_lib_adlm, "dsp_adlm_set_noise_port", handle, "ADALM2000_universal")
                 _lib_adlm.dsp_adlm_prefill_audio(handle, ctypes.c_int(500))
                 if not _lib_adlm._has_mix_api:
                     print("[ADALM2000_universal] library without dsp_adlm_set_audio_mix: Mixer slider has no effect")
