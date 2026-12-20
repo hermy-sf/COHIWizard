@@ -71,6 +71,21 @@ Each device is operated by a driver in `sources/dev_drivers`:
   Same drivers and same rebuild of the DSP libraries as for the field strength control. Test:
   `echo -n "800:12.5" | nc -u -w0 127.0.0.1 8889`.
 
+- **Noise floor over UDP** on a third port: `live_noise_port` in `config_wizard.yaml` (default `8890`,
+  `0` / `off` = no noise floor). One datagram `SNR_DB[:BW_KHZ[:TILT]]` sets a continuous band noise:
+  `SNR_DB` is the carrier-to-noise ratio of a station (gain 1.0) in a bandwidth of `BW_KHZ` (default `9`, min
+  `0.1`); `SNR_DB >= 100` or `off` switches the noise off, values below `-20` are limited to `-20`. With
+  `TILT` = `1` the noise follows a simplified ITU-R P.372 spectrum (falling with frequency, two low passes at
+  150 / 400 kHz on the absolute RF frequency, the SNR is valid at 1 MHz); `0` or no third field = white.
+  Complex I/Q outputs use a 17-tap complex filter around the centre frequency, the real RF outputs two
+  one-pole filters, as in the COHI-Player. Like the sferics the noise is added after the level control and
+  limited to full scale; strong noise therefore clips the sum slightly (60 dB SNR leaves the station levels
+  unchanged). Malformed datagrams (`nan`, `inf`, a fourth field, text) are ignored. Same drivers and same
+  rebuild of the DSP libraries as above. Test: `echo -n "40:9:1" | nc -u -w0 127.0.0.1 8890`,
+  off: `echo -n "off" | nc -u -w0 127.0.0.1 8890`.
+
+
+
 ## Installation
 
 From version 2.3 on COHIWizard always runs from its Python sources in a virtual Python environment
