@@ -64,8 +64,9 @@ INFO_FILE = ".info"
 # except config_modules.yaml, which is generated.
 CORE_FILES = ["requirements.txt", "LICENSE", "README.md",
               "sources/dev_drivers/__init__.py",
-              "sources/dev_drivers/playlist_paths.py",   # used by the universal drivers
-              "sources/dev_drivers/libcheck.py"]
+              "sources/dev_drivers/playlist_paths.py",
+              "sources/dev_drivers/libcheck.py",
+              "sources/dev_drivers/live_control.py"]
 # documentation/: the user manual (pdf) of the branch, whatever its file name
 # m3u_lists/: example station lists (m3u) for beginners
 CORE_DIRS = ["sources/core/", "sources/player/", "sources/resampler/",
