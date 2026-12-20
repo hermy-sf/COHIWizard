@@ -22,10 +22,21 @@ AMPLITUDE/128 is its peak value relative to a station carrier at gain 1.0.  AMPL
 negative duration and malformed datagrams are ignored, AMPLITUDE is limited to 1e6.
 Test:   echo -n "800:12.5" | nc -u -w0 127.0.0.1 8889
 
+Band noise floor, third port, AMWaveSynth protocol:
+
+    SNR_DB[:BW_KHZ[:TILT]]    or    off        e.g.  35:9   or   35:9:1   or   off
+
+SNR_DB is the carrier to noise ratio of an unmodulated station carrier at gain 1.0 in the reference
+bandwidth BW_KHZ (default 9 kHz); 100 or more = off, limited to -20.  The noise is white over the
+generated band; TILT 1 gives ITU-R P.372 man-made noise (power density ~ f^-2.77, two one-pole low
+passes at 150 / 400 kHz on the absolute RF frequency, SNR valid at 1 MHz), TILT 0 / no third field =
+white.  Test:   echo -n "35:9:1" | nc -u -w0 127.0.0.1 8890
+
 Settings in config_wizard.yaml (optional):
 
     live_control_port: 8888      # UDP port, all network interfaces; 0 / off = no control port
     live_sferics_port: 8889      # UDP port of the sferics;          0 / off = no sferics
+    live_noise_port:   8890      # UDP port of the noise floor;      0 / off = no noise floor
 
 It applies to all drivers with live stations: fl2k_universal (real RF output), stemlab_universal
 and smisdr_iq_universal / smisdr_raw_universal (complex I/Q resp. real output of the same engine)
@@ -38,9 +49,11 @@ import yaml
 
 DEFAULT_LIVE_CONTROL_PORT = 8888
 DEFAULT_LIVE_SFERICS_PORT = 8889
+DEFAULT_LIVE_NOISE_PORT = 8890
 CONFIG_FILE = "config_wizard.yaml"
 KEY = "live_control_port"
 SFERICS_KEY = "live_sferics_port"
+NOISE_KEY = "live_noise_port"
 
 
 def parse_port(value):
@@ -81,17 +94,28 @@ def read_sferics_port(path=CONFIG_FILE):
     return read_port(path, SFERICS_KEY, DEFAULT_LIVE_SFERICS_PORT)
 
 
+def read_noise_port(path=CONFIG_FILE):
+    """live_noise_port from config_wizard.yaml, default 8890 (0 = off)."""
+    return read_port(path, NOISE_KEY, DEFAULT_LIVE_NOISE_PORT)
+
+
 def apply(lib, func_name, handle, tag, port=None):
     """Start the field strength control in an engine.
 
     Call right AFTER the stations were configured in the library (the library takes the carrier
     frequencies from there).  ``func_name`` is dsp_flmod_set_control_port, dsp_fl2k_set_control_port,
-    dsp_adlm_set_control_port or the matching ..._set_sferics_port (port from live_sferics_port).  Never raises: an old library without the function, a busy port
+    dsp_adlm_set_control_port or the matching ..._set_sferics_port / ..._set_noise_port (ports from
+    live_sferics_port / live_noise_port).  Never raises: an old library without the function, a busy port
     etc. only mean that the field strength control is not available.  Returns True if the UDP
     receiver of the library is running.
     """
     if port is None:
-        port = read_sferics_port() if "sferics" in func_name else read_port()
+        if "sferics" in func_name:
+            port = read_sferics_port()
+        elif "noise" in func_name:
+            port = read_noise_port()
+        else:
+            port = read_port()
     func = getattr(lib, func_name, None)
     if func is None:
         if port > 0:
