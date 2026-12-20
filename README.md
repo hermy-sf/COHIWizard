@@ -104,19 +104,9 @@ wget https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.4/sourc
 python3 cohi_setup.py
 ```
 
-##### Installation of COHIWizard and its dependencies from several different Git repositories; makes it easier to install multiple different forks and test environments 
-
-Download the setup tool for Early Users and Developers
-[`cohi_setup_multirepo.py`](https://raw.githubusercontent.com/radiolab81/COHIWizard/cohiwizard_v2.4/sources/cohi_setup_multirepo.py)
-and start it with the system Python (3.10 – 3.13):
-
-```bash
-wget https://raw.githubusercontent.com/radiolab81/COHIWizard/cohiwizard_v2.4/sources/cohi_setup_multirepo.py
-python3 cohi_setup_multirepo.py
-```
-
-Both tools asks for the installation directory (default `~/COHIWizard`), creates the virtual
-environment, installs the Python packages and opens the setup window. Missing system packages
+The setup tool asks for the installation directory (default `~/COHIWizard`) and for the GitHub
+repository (see below), creates the virtual environment, installs the Python packages and opens
+the setup window. Missing system packages
 (python3-venv, ffmpeg, osmo-fl2k, udev rules for the FL2K dongle and the ADALM2000) are installed with
 apt after a query (root rights via sudo or pkexec). For the drivers `smisdr_raw` and
 `smisdr_raw_universal` it builds the up-conversion tool with `make` (g++ required). It creates the launchers `COHIWizard.sh` and
@@ -134,14 +124,38 @@ python3 cohi_setup.py --no-gui --modules synthesizer,annotator --drivers fl2k_un
 python3 cohi_setup.py --help
 ```
 
+### Choosing the GitHub repository (forks and test environments)
+
+There is only this one setup tool for all repositories. It offers the following repositories
+(list `REPOS` at the top of `cohi_setup.py`):
+
+- `hermy-sf/COHIWizard` (default)
+- `radiolab81/COHIWizard`
+
+and accepts any other fork as `owner/name`. This makes it easy to install different forks and test
+environments with the same tool. The repository can be chosen
+
+- **at the start**, in the console: a menu appears before the virtual environment is created
+  (number or `owner/name`; Enter keeps the default, i.e. the repository of an existing installation);
+- **in the setup window**, field *GitHub repository* above the branch (the branch list and the
+  available modules and drivers are then read from the selected repository);
+- **by command line**: `python3 cohi_setup.py --repo radiolab81/COHIWizard --branch cohiwizard_v2.4`
+  (with `--repo` or `--yes` the menu is skipped).
+
+If the preset branch does not exist in the selected repository, the available branches are offered
+(without a console the default branch, `main` or `master` is taken). The repository and branch of an
+installation are stored in `.cohi_setup_state.json` and are used again for updates. Changing the
+repository of an existing installation works like changing the branch: files that are not part of the
+new branch are removed after a query.
+
 ### Updating, adding or removing modules and drivers
 
 Start the setup tool again: start menu entry *COHIWizard Setup*, `COHIWizard_setup.bat` /
 `COHIWizard_setup.sh` in the installation directory, or in the running COHIWizard via the menu
 *Setup → Install / remove modules and drivers ...*. Only new or changed files are downloaded; your
-settings in `config_wizard.yaml` are kept. The GitHub branch can be selected in the setup window:
-`cohiwizard_v2.3` (current, recommended version; default), `main` (previous version v2.2) or
-another development branch.
+settings in `config_wizard.yaml` are kept. The GitHub repository and branch can be selected in the
+setup window: `cohiwizard_v2.4` (developer version, preset in the setup tool), `cohiwizard_v2.3`
+(current, recommended version), `main` (previous version v2.2) or another development branch.
 
 ### Developers: working with a clone of the repository
 
@@ -151,7 +165,7 @@ another development branch.
    ```bash
    git clone -b cohiwizard_v2.4 https://github.com/hermy-sf/COHIWizard.git
    cd COHIWizard
-   python -m venv venv
+   python3 -m venv venv
    ```
 
 3. Activate the virtual environment – Windows: `venv\Scripts\activate`,
