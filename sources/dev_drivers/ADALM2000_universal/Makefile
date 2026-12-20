@@ -14,7 +14,7 @@ LDFLAGS  = -shared -lpthread -lm
 
 all: libdspadlm.so
 
-libdspadlm.so: DspWorkerADALM.cpp DspWorkerADALM.h
+libdspadlm.so: DspWorkerADALM.cpp DspWorkerADALM.h LiveControl.h
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $< -o $@
 
 clean:

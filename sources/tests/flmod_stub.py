@@ -43,7 +43,7 @@ uint32_t fl2k_get_device_count(void) { return 0; }
 '''
 
 
-def build(directory, sources_dir):
+def build(directory, sources_dir, extra_flags=()):
     """-> path of the built libdspflmod.so or None (no compiler / build error)"""
     compiler = shutil.which("g++") or shutil.which("c++")
     if compiler is None:
@@ -55,7 +55,7 @@ def build(directory, sources_dir):
     out = os.path.join(directory, "libdspflmod.so")
     libs = os.path.join(sources_dir, "dev_drivers", "libs")
     result = subprocess.run(
-        [compiler, "-std=c++17", "-O2", "-fPIC", "-shared", "-I", directory, "-I", libs,
+        [compiler, "-std=c++17", "-O2", "-fPIC", "-shared", *extra_flags, "-I", directory, "-I", libs,
          "-o", out, os.path.join(libs, "DspWorkerFLMod.cpp"),
          os.path.join(directory, "fl2k_stub.cpp"), "-lpthread", "-lm"],
         capture_output=True, text=True)

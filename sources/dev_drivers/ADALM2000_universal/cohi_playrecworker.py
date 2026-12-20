@@ -36,6 +36,7 @@ import yaml
 
 from PyQt5.QtCore import QObject, QMutex, QThread, pyqtSignal
 
+from dev_drivers import live_control
 from dev_drivers.libcheck import lib_problem
 from dev_drivers.playlist_paths import (resolve_csv_source, is_playlist, is_url,
                                         is_station_m3u, load_station_m3u,
@@ -1033,6 +1034,10 @@ class playrec_worker(QObject):
                     handle, ch_arr, ctypes.c_int(n),
                     ctypes.c_float(audio_rate), ctypes.c_float(mix_level),
                 )
+                # UDP field strength control of the stations (config: live_control_port)
+                live_control.apply(_lib_adlm, "dsp_adlm_set_control_port", handle, "ADALM2000_universal")
+                live_control.apply(_lib_adlm, "dsp_adlm_set_sferics_port", handle, "ADALM2000_universal")
+                live_control.apply(_lib_adlm, "dsp_adlm_set_noise_port", handle, "ADALM2000_universal")
                 _lib_adlm.dsp_adlm_prefill_audio(handle, ctypes.c_int(500))
                 if not _lib_adlm._has_mix_api:
                     print("[ADALM2000_universal] library without dsp_adlm_set_audio_mix: Mixer slider has no effect")

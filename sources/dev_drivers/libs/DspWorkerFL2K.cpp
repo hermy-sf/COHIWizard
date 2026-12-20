@@ -34,6 +34,7 @@
 #endif
 
 #include "DspWorkerFL2K.h"
+#include "LiveControl.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -356,6 +357,9 @@ struct DspWorkerFL2K {
 
     std::vector<AudioChanCfg> audio_cfgs;
     std::vector<AudioChanRT>  audio_rt;
+    LiveGainControl           live_gain;      /* UDP field strength control (LiveControl.h) */
+    LiveSferics               live_sferics;   /* UDP lightning / sferics (LiveControl.h) */
+    LiveNoise                 live_noise;     /* UDP band noise floor (LiveControl.h) */
     float                     audio_rate    = 25000.f;
     std::atomic<float>        audio_mix_lvl {1.0f};
     float                     audio_gain_cur = 0.f;   /* carrier gain at end of last block */
@@ -369,7 +373,7 @@ struct DspWorkerFL2K {
     void close_audio_sockets();
     void setup_audio_for_file(uint32_t sr);
     void teardown_audio_for_file();
-    void mix_audio_block_fast(IQf* x, size_t n_iq);
+    void mix_audio_block_fast(IQf* x, size_t n_iq, IQf* xref = nullptr);
 
     static void fl2k_callback(fl2k_data_info_t* info);
 };
@@ -515,6 +519,9 @@ void DspWorkerFL2K::run_fl2k()
 
 void DspWorkerFL2K::close_audio_sockets()
 {
+    live_gain.stop();
+    live_sferics.stop();
+    live_noise.stop();
     for (auto& rt : audio_rt) {
         if (rt.udp_fd >= 0) { _sock_close(rt.udp_fd); rt.udp_fd = -1; }
     }
@@ -523,6 +530,8 @@ void DspWorkerFL2K::close_audio_sockets()
 
 void DspWorkerFL2K::setup_audio_for_file(uint32_t sr)
 {
+    live_sferics.set_rate((double)sr);      /* envelope of the sferics runs at the mixer rate */
+    live_noise.set_rate_lo((double)sr, (double)shiftFreq);   /* noise level / tilt refer to rate and LO */
     if (audio_rt.empty()) return;
     float ba = audio_mix_lvl.load() / sqrtf((float)audio_rt.size());
     audio_gain_cur = ba;
@@ -585,7 +594,10 @@ void DspWorkerFL2K::teardown_audio_for_file()
  * are at ±25 kHz from the AM carrier – well outside any demodulator's
  * passband and acceptable for the AM-broadcast use case.
  */
-void DspWorkerFL2K::mix_audio_block_fast(IQf* x, size_t n_iq)
+/* Field strength control: every station is multiplied by its gain set over UDP (LiveControl.h),
+ * ramped linearly over the block.  xref (optional) receives the same overlay signal WITHOUT
+ * this factor; the AGC of the caller measures its level on it (absolute levels). */
+void DspWorkerFL2K::mix_audio_block_fast(IQf* x, size_t n_iq, IQf* xref)
 {
     static uint64_t call_cnt = 0;
     ++call_cnt;
@@ -598,6 +610,9 @@ void DspWorkerFL2K::mix_audio_block_fast(IQf* x, size_t n_iq)
     for (size_t chi = 0; chi < audio_rt.size(); ++chi) {
         AudioChanRT& rt = audio_rt[chi];
         if (!rt.active) continue;
+
+        float ext = 1.f, ext_step = 0.f;
+        live_gain.block_ramp(chi, n_iq, ext, ext_step);
 
         /* 1. Drain UDP socket into raw_fifo */
         if (rt.raw_fifo.available() < rt.raw_fifo.cap) {
@@ -632,8 +647,10 @@ void DspWorkerFL2K::mix_audio_block_fast(IQf* x, size_t n_iq)
 
             /* DSB-LC AM: (1 + m * audio) * carrier */
             float am = g * (1.f + rt.mod_idx * rt.current_aud);
-            x[k].re += am * cf;
-            x[k].im += am * sf;
+            x[k].re += am * ext * cf;
+            x[k].im += am * ext * sf;
+            if (xref) { xref[k].re += am * cf; xref[k].im += am * sf; }
+            ext += ext_step;
             g += gain_step;
         }
     }
@@ -869,6 +886,7 @@ std::string DspWorkerFL2K::process_file(const std::string& path)
 
             /* Buffers */
             std::vector<IQf>   x(DSP_BLOCK);
+            std::vector<IQf>   xref(DSP_BLOCK);   /* AGC reference without field strength control */
             std::vector<int16_t> rb16(DSP_BLOCK * 2);
             std::vector<float>   rb32(DSP_BLOCK * 2);
             std::vector<int32_t> rb32i(DSP_BLOCK * 2);
@@ -965,8 +983,11 @@ std::string DspWorkerFL2K::process_file(const std::string& path)
                 dataBytesRead += (uint32_t)(DSP_BLOCK * numChannels * (bitsPerSample / 8));
 
                 /* -- mix audio overlay channels into baseband at sampleRate -- */
+                /* reference = file signal + overlay without field strength control */
+                const bool use_ref = !audio_rt.empty() && live_gain.needs_reference();
+                if (use_ref) std::copy(x.begin(), x.end(), xref.begin());
                 if (!audio_rt.empty())
-                    mix_audio_block_fast(x.data(), DSP_BLOCK);
+                    mix_audio_block_fast(x.data(), DSP_BLOCK, use_ref ? xref.data() : nullptr);
 
                 /* -- AGC: track peak amplitude of combined IQ block -- */
                 float bpeak = 0.0001f;
@@ -974,7 +995,17 @@ std::string DspWorkerFL2K::process_file(const std::string& path)
                     float m = sqrtf(x[i].re*x[i].re + x[i].im*x[i].im);
                     if (m > bpeak) bpeak = m;
                 }
-                peak_hold = 0.95f * peak_hold + 0.05f * bpeak;
+                /* the AGC follows the signal without field strength control (absolute levels);
+                 * the clip guard (block_safe) below always uses the real peak */
+                float bpeak_agc = bpeak;
+                if (use_ref) {
+                    bpeak_agc = 0.0001f;
+                    for (size_t i = 0; i < DSP_BLOCK; ++i) {
+                        float m = sqrtf(xref[i].re*xref[i].re + xref[i].im*xref[i].im);
+                        if (m > bpeak_agc) bpeak_agc = m;
+                    }
+                }
+                peak_hold = 0.95f * peak_hold + 0.05f * bpeak_agc;
 
                 /* Per-block clip guard: use THIS block's peak to cap the gain.
                  * Fast attack prevents clipping on transients (e.g. file switch,
@@ -997,6 +1028,15 @@ std::string DspWorkerFL2K::process_file(const std::string& path)
                  * current block's safety limit so the ramp never clips. */
                 const float ramp_start = fminf(prev_block_gain,
                                                (bitScale - 1.f) / (bpeak * 1.05f + 1e-4f));
+
+                /* Noise floor and sferics (lightning): added after the level control,
+                 * limited to full scale */
+                {
+                    const float lim = (bitScale - 1.f) / (fmaxf(current_gain_fast, ramp_start) + 1e-9f);
+                    live_noise.add(x.data(), DSP_BLOCK, audio_gain_cur, lim);
+                    live_sferics.poll();
+                    if (live_sferics.active()) live_sferics.add(x.data(), DSP_BLOCK, audio_gain_cur, lim);
+                }
                 const float gain_ramp_step = (current_gain_fast - ramp_start)
                                              / (float)(DSP_BLOCK * n_interp);
                 float gain_ramp = ramp_start;
@@ -1363,6 +1403,35 @@ void dsp_fl2k_stop(DspFL2KHandle h)
 
 void dsp_fl2k_set_pause(DspFL2KHandle h, int p)
 { if (h) static_cast<DspWorkerFL2K*>(h)->paused.store(p != 0); }
+
+/* UDP field strength control of the overlay stations (LiveControl.h); call after
+ * dsp_fl2k_configure_audio.  port <= 0: off.  Returns 1 if the receiver is running. */
+int dsp_fl2k_set_control_port(DspFL2KHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerFL2K*>(h);
+    std::vector<double> freqs;
+    for (const auto& c : w->audio_cfgs) freqs.push_back((double)c.freq_hz);
+    return w->live_gain.start(port, freqs, "fl2k_plus") ? 1 : 0;
+}
+
+/* UDP lightning (sferics, "AMPLITUDE:DURATION_MS", see LiveControl.h): call after
+ * dsp_fl2k_configure_audio.  port <= 0 switches it off.  Returns 1 if the receiver runs. */
+/* UDP band noise floor (see LiveControl.h): call after dsp_fl2k_configure(_audio).
+ * port <= 0 switches it off.  Returns 1 if the receiver runs. */
+int dsp_fl2k_set_noise_port(DspFL2KHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerFL2K*>(h);
+    return w->live_noise.start(port, 1.0e6, (double)w->shiftFreq, "fl2k_plus") ? 1 : 0;   /* rate: set per file */
+}
+
+int dsp_fl2k_set_sferics_port(DspFL2KHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerFL2K*>(h);
+    return w->live_sferics.start(port, 1.0e6, "fl2k_plus") ? 1 : 0;   /* rate: set per file / block */
+}
 
 void dsp_fl2k_set_audio_mix(DspFL2KHandle h, float mix_level)
 { if (h && mix_level > 0.f) static_cast<DspWorkerFL2K*>(h)->audio_mix_lvl.store(mix_level); }

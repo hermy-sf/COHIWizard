@@ -37,6 +37,15 @@ output stage (`sinks.py`) instead of the STEMLAB socket. Consequences:
   output stage sends silence, so that DAC / DUC never hold the last value (an unmodulated carrier)
 * the log lines of the inherited code say `[stemlab_universal]`
 
+## Field strength control over UDP (`*_universal`)
+
+The live stations can be changed in real time with the AMWaveSynth protocol (`FREQ_HZ:GAIN` to the UDP port
+`live_control_port` of `config_wizard.yaml`, default `8888`, `0` = off), see the main README and
+`dev_drivers/live_control.py`. It sits in the shared engine (`libdspflmod`), so it applies to
+`smisdr_iq_universal` (complex) and `smisdr_raw_universal` (real) alike.
+
+The sferics (lightning, `AMPLITUDE:DURATION_MS` to `live_sferics_port`, default `8889`) work the same way, as does the noise floor (`SNR_DB[:BW_KHZ[:TILT]]` or `off` to `live_noise_port`, default `8890`).
+
 ## Settings in the Configuration dialog
 
 ![cfgdlg](./images/cfgdlg_smiparlio.png)

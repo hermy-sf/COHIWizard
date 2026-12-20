@@ -50,8 +50,11 @@ import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
-REPO = "hermy-sf/COHIWizard"
-DEFAULT_BRANCH = "cohiwizard_v2.3"  # TODO: back to "main" after merging v2.3
+# GitHub repositories offered at the start (console of stage 1 and "GitHub repository" in the
+# setup window); --repo owner/name accepts any other repository
+REPOS = ["hermy-sf/COHIWizard", "radiolab81/COHIWizard"]
+REPO = REPOS[0]
+DEFAULT_BRANCH = "cohiwizard_v2.4"  # TODO: back to "main" after merging v2.3
 PY_MIN = (3, 10)
 PY_MAX = (3, 13)
 STATE_FILE = ".cohi_setup_state.json"
@@ -64,8 +67,9 @@ INFO_FILE = ".info"
 # except config_modules.yaml, which is generated.
 CORE_FILES = ["requirements.txt", "LICENSE", "README.md",
               "sources/dev_drivers/__init__.py",
-              "sources/dev_drivers/playlist_paths.py",   # used by the universal drivers
-              "sources/dev_drivers/libcheck.py"]
+              "sources/dev_drivers/playlist_paths.py",
+              "sources/dev_drivers/libcheck.py",
+              "sources/dev_drivers/live_control.py"]
 # documentation/: the user manual (pdf) of the branch, whatever its file name
 # m3u_lists/: example station lists (m3u) for beginners
 CORE_DIRS = ["sources/core/", "sources/player/", "sources/resampler/",
@@ -504,6 +508,28 @@ def _http_download_python(url, dest, tmp, progress, timeout):
                 progress(done, total)
     os.replace(tmp, dest)
     return dest
+
+
+def set_repo(repo):
+    """Select the GitHub repository used by api_json() / raw_url()."""
+    global REPO
+    REPO = repo.strip().strip("/")
+
+
+def repo_choices(*extra):
+    """REPOS plus the given extra entries (e.g. the installed repository), no duplicates."""
+    out = list(REPOS)
+    for r in extra:
+        if r and r not in out:
+            out.insert(0, r)
+    return out
+
+
+def default_branch_of(branches, preferred=None):
+    for b in (preferred, DEFAULT_BRANCH, "main", "master"):
+        if b and b in branches:
+            return b
+    return branches[0] if branches else (preferred or DEFAULT_BRANCH)
 
 
 def api_json(path):
@@ -1795,8 +1821,40 @@ def bootstrap(args):
     target = os.path.abspath(target)
     os.makedirs(target, exist_ok=True)
     inst = Installation(target)
+    interactive = not args.yes and sys.stdin and sys.stdin.isatty()
+    repos = repo_choices(args.repo, inst.state.get("repo"))
+    repo = args.repo or inst.state.get("repo") or REPOS[0]
+    if not args.repo and interactive:
+        print("GitHub repository:")
+        for i, r in enumerate(repos, 1):
+            print(f"  {i}) {r}" + ("   [default]" if r == repo else ""))
+        ans = input(f"Choose 1-{len(repos)} or type owner/name [{repo}]: ").strip()
+        if ans.isdigit() and 1 <= int(ans) <= len(repos):
+            repo = repos[int(ans) - 1]
+        elif "/" in ans:
+            repo = ans
+    set_repo(repo)
+    args.repo = REPO
     branch = args.branch or inst.state.get("branch") or DEFAULT_BRANCH
-    ui.log(f"COHIWizard setup: target {target}, branch {branch}")
+    try:
+        names = [b["name"] for b in api_json("/branches?per_page=100") if b["name"] != "gh-pages"]
+    except Exception:
+        names = []
+    if names and branch not in names:
+        # the branch (installer default or installed one) does not exist in this repository
+        fallback = default_branch_of(names)
+        if interactive:
+            print(f"Branch '{branch}' does not exist in {REPO}. Available branches:")
+            for i, b in enumerate(names, 1):
+                print(f"  {i}) {b}" + ("   [default]" if b == fallback else ""))
+            ans = input(f"Choose 1-{len(names)} [{fallback}]: ").strip()
+            branch = names[int(ans) - 1] if ans.isdigit() and 1 <= int(ans) <= len(names) else fallback
+        elif args.branch:
+            ui.log(f"warning: branch {branch} not found in {REPO}")
+        else:
+            ui.log(f"branch {branch} not found in {REPO}, using {fallback}")
+            branch = fallback
+    ui.log(f"COHIWizard setup: target {target}, repository {REPO}, branch {branch}")
 
     venv_dir = os.path.join(target, "venv")
     py = venv_python(venv_dir)
@@ -1818,8 +1876,8 @@ def bootstrap(args):
         return 1
     inst.state["requirements_sha"] = blob_sha(req)
     inst.save_state()
-    cmd = [py, os.path.abspath(__file__), "--stage2", "--target", target, "--branch", branch,
-           "--python", py] + passthrough_args(args)
+    cmd = [py, os.path.abspath(__file__), "--stage2", "--target", target, "--repo", REPO,
+           "--branch", branch, "--python", py] + passthrough_args(args)
     ui.log("starting stage 2 ...")
     if not args.no_gui:
         ui.log("The 'COHIWizard setup' window opens now (it may appear behind this window).\n"
@@ -1959,6 +2017,11 @@ def run_gui(args):
 
             top = QtWidgets.QFormLayout()
             top.addRow("Installation:", QtWidgets.QLabel(self.inst.target))
+            self.cb_repo = QtWidgets.QComboBox()
+            self.cb_repo.setEditable(True)      # any other owner/name can be typed
+            self.cb_repo.addItems(repo_choices(self.inst.state.get("repo"), REPO))
+            self.cb_repo.setCurrentText(REPO)
+            top.addRow("GitHub repository:", self.cb_repo)
             self.cb_branch = QtWidgets.QComboBox()
             branches = list_branches()
             current = args.branch or self.inst.state.get("branch") or DEFAULT_BRANCH
@@ -1969,7 +2032,8 @@ def run_gui(args):
             top.addRow("GitHub branch:", self.cb_branch)
             if self.inst.state.get("commit"):
                 top.addRow("Installed:", QtWidgets.QLabel(
-                    f"{self.inst.state.get('branch')} @ {self.inst.state['commit'][:10]} "
+                    f"{self.inst.state.get('repo', REPO)} / {self.inst.state.get('branch')} "
+                    f"@ {self.inst.state['commit'][:10]} "
                     f"({self.inst.state.get('updated', '')})"))
             lay.addLayout(top)
 
@@ -2053,6 +2117,36 @@ def run_gui(args):
             self.worker = None
             self.load_branch(self.cb_branch.currentText())
             self.cb_branch.currentTextChanged.connect(self.load_branch)
+            self.cb_repo.activated.connect(lambda _i: self.change_repo())
+            self.cb_repo.lineEdit().editingFinished.connect(self.change_repo)
+
+        def change_repo(self):
+            """another repository: read its branch list, select the default branch"""
+            repo = self.cb_repo.currentText().strip().strip("/")
+            if not repo or repo == REPO or "/" not in repo or self.worker is not None:
+                self.cb_repo.setCurrentText(REPO)
+                return
+            old = REPO
+            set_repo(repo)
+            QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                names = [b["name"] for b in api_json("/branches?per_page=100")
+                         if b["name"] != "gh-pages"]
+            except Exception as exc:
+                set_repo(old)
+                self.cb_repo.setCurrentText(old)
+                self.append_log(f"cannot read repository {repo}: {exc}")
+                return
+            finally:
+                QtWidgets.QApplication.restoreOverrideCursor()
+            self.append_log(f"repository {repo}: {len(names)} branches")
+            self.cb_branch.blockSignals(True)
+            self.cb_branch.clear()
+            self.cb_branch.addItems(names)
+            branch = default_branch_of(names)
+            self.cb_branch.setCurrentText(branch)
+            self.cb_branch.blockSignals(False)
+            self.load_branch(branch)
 
         def load_branch(self, branch):
             """read the branch file list and offer only its modules and drivers"""
@@ -2155,6 +2249,7 @@ def run_gui(args):
             self.bt_start.setEnabled(False)
             self.bt_close.setEnabled(False)
             self.cb_branch.setEnabled(False)
+            self.cb_repo.setEnabled(False)
             self.worker = Worker(lambda: run_install(self.inst, self.gui_ui, branch,
                                                      modules, drivers, dry, shortcut, resolved))
             self.worker.sig_done.connect(self.finished)
@@ -2164,6 +2259,7 @@ def run_gui(args):
             self.worker = None
             self.bt_close.setEnabled(True)
             self.cb_branch.setEnabled(True)
+            self.cb_repo.setEnabled(True)
             self.check_drivers()
             if not ok:
                 self.append_log("ERROR: " + err)
@@ -2234,6 +2330,8 @@ def run_gui(args):
 def build_parser():
     ap = argparse.ArgumentParser(description="COHIWizard setup / module manager")
     ap.add_argument("--target", help="installation directory (contains sources/ and venv/)")
+    ap.add_argument("--repo", help="GitHub repository owner/name (default: the installed one or "
+                    + REPOS[0] + "; known: " + ", ".join(REPOS) + ")")
     ap.add_argument("--branch", help=f"GitHub branch (default {DEFAULT_BRANCH} or the installed one)")
     ap.add_argument("--modules", help="comma separated optional modules: "
                     + ",".join(m[0] for m in MODULES if m[0] not in MANDATORY_MODULES))
@@ -2256,6 +2354,7 @@ def main(argv=None):
         return bootstrap(args)
     args.target = os.path.abspath(args.target or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     args.python = args.python or sys.executable
+    set_repo(args.repo or Installation(args.target, args.python).state.get("repo") or REPOS[0])
     global SETUP_LOG
     if os.path.isdir(args.target):
         SETUP_LOG = os.path.join(args.target, "cohi_setup.log")

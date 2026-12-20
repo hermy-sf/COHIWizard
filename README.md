@@ -1,10 +1,7 @@
 # COHIWizard
 
-> **Branch `cohiwizard_v2.3` – current, recommended version (v2.3).**
-> This branch contains COHIWizard v2.3, the version recommended on the COHIRADIA webpage. The branch
-> `main` still contains the previous version v2.2 and will be updated later. Bug reports on v2.3 are
-> welcome. See also the description on the COHIRADIA webpage:
-> [Software – COHIWizard](https://www.cohiradia.org/en/docs/documentation/software/#cohiwizard).
+> **Dev-Branch `cohiwizard_v2.4` – current stable version (v2.3).**
+> This branch contains COHIWizard v2.4 developer version.
 
 COHIWizard is an application for the playback, recording, analysis and processing of broadband RF
 signals. Its main purpose is archiving AM radio bands like LW, MW, SW and VLF in the context of
@@ -14,8 +11,7 @@ the format used by most software defined radios (SDR).
 
 Suitable recordings can be played back into historic radio receivers with an external antenna jack:
 all transmitters active at the time of the recording can then be tuned through and listened to on
-the radio. Information on hardware setup and an archive with many recordings from 2006 on can be
-found on the [COHIRADIA webpage](https://www.cohiradia.org/en/).
+the radio. Information on hardware can be found on the [COHIRADIA webpage](https://www.cohiradia.org/en/).
 
 ## Supported hardware
 
@@ -41,65 +37,54 @@ Each device is operated by a driver in `sources/dev_drivers`:
   FPGA or in the software DUC of the ESP32P4) and `smisdr_raw` (finished RF samples, up-conversion on
   the PC). Play only. Settings, operating modes of parlioSDR (v2) and tests: [`sources/dev_drivers/smisdr_common/README.md`](sources/dev_drivers/smisdr_common/README.md).
 
-## What is new in v2.3
+## What is new in v2.4
 
-- **New installation:** Windows installer and setup tool `cohi_setup.py` (Windows and LINUX), which
-  download the program directly from GitHub, manage modules and drivers and perform updates. The
-  zip file with `SDR_COHIWizard_v2.x.exe` is no longer used.
-  
-- **New driver architecture** with universal drivers. These now offer the following capabilities in addition to simply playing classic recordings
-in WAV format:
-- Playing any number of web radio streams from the Internet on an equal number of user-defined frequencies on the connected radio
+- **Remote control of the field strength of every live station over UDP** (AMWaveSynth protocol, as in
+  COHI-Player-Universal): one text datagram `FREQ_HZ:GAIN` per command, e.g. `603000:0.35`, to the UDP
+  port `live_control_port` (default `8888`, all network interfaces, `0` / `off` = no control port; setting in
+  `config_wizard.yaml`). `FREQ_HZ` is the carrier of the station as in the station list (tolerance < 1 Hz),
+  `GAIN` scales carrier and modulation together: `1.0` = unchanged (start value), `0` = station off, negative
+  values count as `0`, values above `16` are limited, malformed datagrams (also `nan` / `inf`) and frequencies
+  without a station are ignored. This allows, e.g., the AMWaveSynthPropagationSimulator to open and close
+  bands around sunrise / sunset in real time. It works with all drivers that have live stations: the
+  real RF output (`fl2k_universal`, `smisdr_raw_universal`, `ADALM2000_universal`) as well as the complex I/Q output
+  (`stemlab_universal`, `smisdr_iq_universal`) - the DSP libraries mix all carriers in one complex baseband and
+  derive both outputs from it. A command is applied as a linear ramp over one DSP block (no clicks). The AGC
+  of the library follows the signal *without* field strength control, so the other stations keep their
+  level when one is lowered; with the AGC off and a manual gain high enough for the peak limiter to act, the
+  limiter keeps the sum at full scale and raises the other stations again when one is lowered (reduce the gain
+  or switch the AGC on). The gains live in the running DSP library only: every new Play starts with `1.0`, so a
+  simulator should repeat its values periodically. **The DSP libraries have to be rebuilt** (`make` in
+  `sources/dev_drivers/libs/` and in `ADALM2000_universal/`, new header `LiveControl.h`); an old library only
+  prints a note and plays without field strength control. Test:
+  `echo -n "603000:0.3" | nc -u -w0 127.0.0.1 8888`.
 
-- Playing custom-compiled spectra with any number of transmission frequencies, onto which audio content from your own playlists. The audio sources can be local music files or audio sources accessible on the web.
+- **Sferics (lightning) over UDP**, also in the AMWaveSynth protocol, on a second port:
+  `live_sferics_port` in `config_wizard.yaml` (default `8889`, `0` / `off` = no sferics). One datagram
+  `AMPLITUDE:DURATION_MS`, e.g. `800:12.5`, triggers a flash: a noise burst with an exponentially decaying
+  envelope (fall to 1 % after `DURATION_MS`). `AMPLITUDE/128` is the peak value of the noise relative to a
+  station carrier at gain 1.0, as in the COHI-Player. The burst is complex noise, so the real RF output and the
+  complex I/Q output carry the same noise level; it is not scaled by the field strength of the stations. It is
+  added after the level control (AGC / clip guard), so a flash does not duck the stations; very strong
+  flashes are limited to full scale, like in the Player. `AMPLITUDE <= 0`, negative durations, `nan` / `inf`
+  and malformed datagrams are ignored, `AMPLITUDE` is limited to `1e6`; a new flash replaces a running one.
+  Same drivers and same rebuild of the DSP libraries as for the field strength control. Test:
+  `echo -n "800:12.5" | nc -u -w0 127.0.0.1 8889`.
 
-This last feature is particularly interesting for the jukebox concept of COHIRADIA: Previously, artificially mixed spectra had to be
-generated as standard WAV files using a synthesizer tool (COHIWizard) and stored locally. With the new
-method, the spectra are generated at the moment of playback but are not permanently stored on the hard drive.
-The advantages are obvious:
+- **Noise floor over UDP** on a third port: `live_noise_port` in `config_wizard.yaml` (default `8890`,
+  `0` / `off` = no noise floor). One datagram `SNR_DB[:BW_KHZ[:TILT]]` sets a continuous band noise:
+  `SNR_DB` is the carrier-to-noise ratio of a station (gain 1.0) in a bandwidth of `BW_KHZ` (default `9`, min
+  `0.1`); `SNR_DB >= 100` or `off` switches the noise off, values below `-20` are limited to `-20`. With
+  `TILT` = `1` the noise follows a simplified ITU-R P.372 spectrum (falling with frequency, two low passes at
+  150 / 400 kHz on the absolute RF frequency, the SNR is valid at 1 MHz); `0` or no third field = white.
+  Complex I/Q outputs use a 17-tap complex filter around the centre frequency, the real RF outputs two
+  one-pole filters, as in the COHI-Player. Like the sferics the noise is added after the level control and
+  limited to full scale; strong noise therefore clips the sum slightly (60 dB SNR leaves the station levels
+  unchanged). Malformed datagrams (`nan`, `inf`, a fourth field, text) are ignored. Same drivers and same
+  rebuild of the DSP libraries as above. Test: `echo -n "40:9:1" | nc -u -w0 127.0.0.1 8890`,
+  off: `echo -n "off" | nc -u -w0 127.0.0.1 8890`.
 
-(1) No disk space is consumed by the typically very large IQ-WAV files
-(2) Nothing is stored permanently, which helps where streaming an audio source is permitted but
-downloading is not. Copyright still applies, e.g. to public playback; see the notes on the
-[COHIRADIA Jukebox page](https://www.cohiradia.org/en/archiv/jukebox/#station-lists).
 
-This also opens up enormous new possibilities for expanding the “jukebox.” For example, archival recordings can now be played in international media libraries as long as they are publicly accessible via streaming on the web. Using the new module 'Station Editor' in COHIWizard, every user can create their own playlists and play them on their own radios.
-
-The new drivers even make it possible to mix “real” recordings with historical spectra and individual carriers with your own content.
-
-In this context the following new feature appear:
-
-- **smiSDR / parlioSDR drivers** (`smisdr_iq`, `smisdr_raw` and the live variants
-  `smisdr_iq_universal`, `smisdr_raw_universal`): IQ playback in the two operating modes of these
-  devices (in-band signalling for the DUC, or RF samples with up-conversion on the PC). With
-  parlioSDR the driver switches the operating mode on the control port by itself. A peak limiter
-  protects the DAC stage against overload by the AVC.
-
-- **smiSDR / parlioSDR settings in the Configuration dialog:** the options of these drivers can be set
-  with the mouse (address, ports, operating mode, soft DUC, RAW format, offset, limiter, upconverter) and are
-  saved into `config_wizard.yaml`; see `sources/dev_drivers/smisdr_common/README.md`.
-
-- **New GUI appearance of the Player** with universal drivers, audio modulator, audio station lists
-  and a mixer slider for the level of the audio carriers.
-- **Station lists as extended m3u:** besides the csv format, one m3u file can hold all stations
-  (`#PLAYLIST`, `#EXTGRP` frequency, `#EXTPARAM_BW` bandwidth) with their titles and global
-  parameters (prefix, LO, sample rate, silence between titles, modulation depth). The format is
-  selected with `modulator_playlist_mode: m3u|csv` in `config_wizard.yaml` (default `m3u`). Station lists are
-  checked when they are loaded; in the mode *IQ band and audio modulator* all carriers must lie in
-  the band of the IQ file.
-- **New tab 'Station Editor'** (optional module) for creating and editing m3u station lists:
-  stations table, titles per station (files, web addresses, drag & drop), global parameters,
-  check of the list and 'Load into Player'.
-- **GUI:** skin 5 as scalable default for PC screens, skins 2 and 3 for 7" displays (e.g. Raspberry
-  Pi); a configuration dialog for rarely used settings; elapsed / total time display; a startup
-  notice while the SDR device is starting.
-- **Player:** jumps and file length from the true file size (also files > 4 GB and `*.dat` files),
-  click into the scroll bar to jump; opening another file while playing stops the old one and starts
-  the new one; robust parsing of wav headers with additional chunks.
-- **WAV header editor:** button 'Overwrite Header' (shortcut Alt+H) instead of the entry in the
-  File menu.
-
-Details are given in the user manual (see [Documentation](#documentation)).
 
 ## Installation
 
@@ -107,50 +92,23 @@ From version 2.3 on COHIWizard always runs from its Python sources in a virtual 
 of its own. Installation, updates and the selection of modules and device drivers are done by the
 setup tool `cohi_setup.py`.
 
-### Windows 10/11 (64 bit): installer (recommended)
-
-1. Download the installer
-   **[COHIWizard_Setup_2.3.exe](https://cohiradia.radiomuseum.org/download/software/COHI_installer_v1.1/Output/COHIWizard_Setup_2.3.exe)**
-   and start it.
-2. The installer needs **no administrator rights**. It installs for the current user, by default
-   into `%USERPROFILE%\COHIWizard`, a private Python 3.10 (nothing is registered in Windows) and the
-   current setup tool, which it then starts.
-3. A console window opens in which the setup tool creates the virtual environment and installs the
-   required Python packages. **This can take 10 – 30 minutes**, please be patient.
-4. In the window *COHIWizard setup* select the modules (tabs) and device drivers and press
-   *Install / apply changes*. The setup tool also installs the external software needed by the
-   selected drivers after a confirmation: ffmpeg, the osmo-fl2k library and the USB driver tool
-   Zadig (FL2K dongle), libm2k (ADALM2000). For `smisdr_raw` and `smisdr_raw_universal` the
-   up-conversion tool `cohi_native_upconverter` is needed; no Windows binary is shipped (build it
-   with MSYS2: `make EXE=.exe`, see the README).
-5. Start COHIWizard from the setup window or later from the start menu (*COHIWizard*; for error
-   messages *COHIWizard (with console for error messages)*).
-
-The start menu also contains *COHIWizard Setup (manage modules and drivers)* and the uninstaller.
-
-### Windows, alternative with an installed Python
-
-Download [`cohi_setup.bat`](https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.3/sources/cohi_setup.bat)
-and start it. It looks for an installed Python 3.10 – 3.13 (if none is found, it installs Python
-3.10.11 for the current user), fetches the current `cohi_setup.py` from GitHub and starts it.
 
 ### LINUX (tested with Debian 12 and 13 on x86_64 and with Debian 13 on the Raspberry Pi 5)
 
-Download the setup tool
-[`cohi_setup.py`](https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.3/sources/cohi_setup.py)
+Download the setup tool (**Standard**)
+[`cohi_setup.py`](https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.4/sources/cohi_setup.py)
 and start it with the system Python (3.10 – 3.13):
 
 ```bash
-wget https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.3/sources/cohi_setup.py
+wget https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.4/sources/cohi_setup.py
 python3 cohi_setup.py
 ```
 
-The tool asks for the installation directory (default `~/COHIWizard`), creates the virtual
-environment, installs the Python packages and opens the setup window. Missing system packages
-(python3-venv, ffmpeg, udev rule for the ADALM2000) are installed with
-apt after a query (root rights via sudo or pkexec). osmo-fl2k (FL2K dongle) is built from its
-sources and installed to `/usr/local` with its udev rule (see *Troubleshooting: FL2K dongle stays
-silent* below). For the drivers `smisdr_raw` and
+The setup tool asks for the installation directory (default `~/COHIWizard`) and for the GitHub
+repository (see below), creates the virtual environment, installs the Python packages and opens
+the setup window. Missing system packages
+(python3-venv, ffmpeg, osmo-fl2k, udev rules for the FL2K dongle and the ADALM2000) are installed with
+apt after a query (root rights via sudo or pkexec). For the drivers `smisdr_raw` and
 `smisdr_raw_universal` it builds the up-conversion tool with `make` (g++ required). It creates the launchers `COHIWizard.sh` and
 `COHIWizard_setup.sh` and a menu entry.
 
@@ -166,14 +124,38 @@ python3 cohi_setup.py --no-gui --modules synthesizer,annotator --drivers fl2k_un
 python3 cohi_setup.py --help
 ```
 
+### Choosing the GitHub repository (forks and test environments)
+
+There is only this one setup tool for all repositories. It offers the following repositories
+(list `REPOS` at the top of `cohi_setup.py`):
+
+- `hermy-sf/COHIWizard` (default)
+- `radiolab81/COHIWizard`
+
+and accepts any other fork as `owner/name`. This makes it easy to install different forks and test
+environments with the same tool. The repository can be chosen
+
+- **at the start**, in the console: a menu appears before the virtual environment is created
+  (number or `owner/name`; Enter keeps the default, i.e. the repository of an existing installation);
+- **in the setup window**, field *GitHub repository* above the branch (the branch list and the
+  available modules and drivers are then read from the selected repository);
+- **by command line**: `python3 cohi_setup.py --repo radiolab81/COHIWizard --branch cohiwizard_v2.4`
+  (with `--repo` or `--yes` the menu is skipped).
+
+If the preset branch does not exist in the selected repository, the available branches are offered
+(without a console the default branch, `main` or `master` is taken). The repository and branch of an
+installation are stored in `.cohi_setup_state.json` and are used again for updates. Changing the
+repository of an existing installation works like changing the branch: files that are not part of the
+new branch are removed after a query.
+
 ### Updating, adding or removing modules and drivers
 
 Start the setup tool again: start menu entry *COHIWizard Setup*, `COHIWizard_setup.bat` /
 `COHIWizard_setup.sh` in the installation directory, or in the running COHIWizard via the menu
 *Setup → Install / remove modules and drivers ...*. Only new or changed files are downloaded; your
-settings in `config_wizard.yaml` are kept. The GitHub branch can be selected in the setup window:
-`cohiwizard_v2.3` (current, recommended version; default), `main` (previous version v2.2) or
-another development branch.
+settings in `config_wizard.yaml` are kept. The GitHub repository and branch can be selected in the
+setup window: `cohiwizard_v2.4` (developer version, preset in the setup tool), `cohiwizard_v2.3`
+(current, recommended version), `main` (previous version v2.2) or another development branch.
 
 ### Developers: working with a clone of the repository
 
@@ -181,9 +163,9 @@ another development branch.
 2. Clone the branch and create a virtual environment:
 
    ```bash
-   git clone -b cohiwizard_v2.3 https://github.com/hermy-sf/COHIWizard.git
+   git clone -b cohiwizard_v2.4 https://github.com/hermy-sf/COHIWizard.git
    cd COHIWizard
-   python -m venv venv
+   python3 -m venv venv
    ```
 
 3. Activate the virtual environment – Windows: `venv\Scripts\activate`,
@@ -220,6 +202,7 @@ Pentium/Celeron, Core 2). Remedy:
   Manually:
 
   ```bash
+  sudo apt install g++ make libosmo-fl2k-dev
   cd ~/COHIWizard/sources/dev_drivers/libs && make clean && make MARCH=-march=native
   cd ../ADALM2000_universal && make clean && make MARCH=-march=native
   ```
@@ -262,8 +245,8 @@ sudo udevadm control -R && sudo udevadm trigger
 
 ## Branches
 
-- `cohiwizard_v2.3`: current, recommended version v2.3 (this branch); default branch of the setup tool.
-- `main`: previous version v2.2 (will be updated later).
+- `cohiwizard_v2.4`: current developer version; 
+- `cohiwizard_v2.3`: current, recommended version v2.3 ; 
 
 ## License
 

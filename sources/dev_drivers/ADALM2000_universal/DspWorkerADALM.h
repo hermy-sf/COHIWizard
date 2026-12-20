@@ -84,6 +84,23 @@ void dsp_adlm_set_pause(DspADLMHandle h, int paused);
 void dsp_adlm_set_gain (DspADLMHandle h, float gain);
 /* Change mix_level of dsp_adlm_configure_audio at runtime (ramped over one block) */
 void dsp_adlm_set_audio_mix(DspADLMHandle h, float mix_level);
+
+/* UDP field strength control of the stations, AMWaveSynth protocol "FREQ_HZ:GAIN"
+ * (see LiveControl.h).  Call AFTER dsp_adlm_configure_audio.  port <= 0: off.
+ * Returns 1 if the UDP receiver is running. */
+int  dsp_adlm_set_control_port(DspADLMHandle h, int port);
+
+/* UDP lightning / sferics, AMWaveSynth protocol "AMPLITUDE:DURATION_MS" (see LiveControl.h):
+ * complex noise burst with exponentially decaying envelope, AMPLITUDE/128 relative to a
+ * station carrier at gain 1.0.  port <= 0: off.  Returns 1 if the UDP receiver is running. */
+int  dsp_adlm_set_sferics_port(DspADLMHandle h, int port);
+
+/* UDP band noise floor, AMWaveSynth protocol "SNR_DB[:BW_KHZ[:TILT 0|1]]" or "off" (see
+ * LiveControl.h): SNR of a station carrier at gain 1.0 in BW_KHZ (default 9), TILT 1 = ITU-R P.372
+ * man-made noise.  Call after the stations were configured.  port <= 0: off.
+ * Returns 1 if the UDP receiver is running. */
+int  dsp_adlm_set_noise_port(DspADLMHandle h, int port);
+
 int  dsp_adlm_is_running(DspADLMHandle h);
 void dsp_adlm_seek(DspADLMHandle h, int64_t byte_pos, int whence);
 /* Format of raw .dat/.raw IQ files without RIFF header (samples from byte 216,

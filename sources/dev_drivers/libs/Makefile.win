@@ -28,10 +28,10 @@ TARGETS  := libdspfl2k.dll libdspflmod.dll
 all: $(TARGETS)
 	@echo "Runtime deps (keep in this directory): libosmo-fl2k.dll, libusb-1.0.dll, libwinpthread-1.dll."
 
-libdspfl2k.dll: DspWorkerFL2K.cpp DspWorkerFL2K.h
+libdspfl2k.dll: DspWorkerFL2K.cpp DspWorkerFL2K.h LiveControl.h
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 
-libdspflmod.dll: DspWorkerFLMod.cpp DspWorkerFLMod.h
+libdspflmod.dll: DspWorkerFLMod.cpp DspWorkerFLMod.h LiveControl.h
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 
 clean:

@@ -19,6 +19,7 @@
 #endif
 
 #include "DspWorkerADALM.h"
+#include "LiveControl.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -313,6 +314,9 @@ struct DspWorkerADALM {
 
     std::vector<AudioChanCfg> audio_cfgs;
     std::vector<AudioChanRT>  audio_rt;
+    LiveGainControl           live_gain;      /* UDP field strength control (LiveControl.h) */
+    LiveSferics               live_sferics;   /* UDP lightning / sferics (LiveControl.h) */
+    LiveNoise                 live_noise;     /* UDP band noise floor (LiveControl.h) */
     float                     audio_rate    = 25000.f;
     std::atomic<float>        audio_mix_lvl {1.0f};
     float                     audio_gain_cur = 0.f;   /* carrier gain at end of last block */
@@ -325,7 +329,7 @@ struct DspWorkerADALM {
     void close_audio_sockets();
     void setup_audio_for_file(uint32_t sr);
     void teardown_audio_for_file();
-    void mix_audio_block_fast(IQf* x, size_t n_iq);
+    void mix_audio_block_fast(IQf* x, size_t n_iq, IQf* xref = nullptr);
 };
 
 /* ================================================================== */
@@ -362,6 +366,9 @@ void DspWorkerADALM::write_ring(const int8_t* data, size_t n)
 
 void DspWorkerADALM::close_audio_sockets()
 {
+    live_gain.stop();
+    live_sferics.stop();
+    live_noise.stop();
     for (auto& rt : audio_rt) {
         if (rt.udp_fd >= 0) { _sock_close(rt.udp_fd); rt.udp_fd = -1; }
     }
@@ -370,6 +377,8 @@ void DspWorkerADALM::close_audio_sockets()
 
 void DspWorkerADALM::setup_audio_for_file(uint32_t sr)
 {
+    live_sferics.set_rate((double)sr);      /* envelope of the sferics runs at the mixer rate */
+    live_noise.set_rate_lo((double)sr, (double)shiftFreq);   /* noise level / tilt refer to rate and LO */
     if (audio_rt.empty()) return;
     float ba = audio_mix_lvl.load() / sqrtf((float)audio_rt.size());
     audio_gain_cur = ba;
@@ -414,7 +423,10 @@ void DspWorkerADALM::teardown_audio_for_file()
     for (auto& rt : audio_rt) rt.active = false;
 }
 
-void DspWorkerADALM::mix_audio_block_fast(IQf* x, size_t n_iq)
+/* Field strength control: every station is multiplied by its gain set over UDP (LiveControl.h),
+ * ramped linearly over the block.  xref (optional) receives the same signal WITHOUT this
+ * factor; the AGC / normalisation of the caller uses it (absolute levels). */
+void DspWorkerADALM::mix_audio_block_fast(IQf* x, size_t n_iq, IQf* xref)
 {
     static uint64_t call_cnt = 0;
     ++call_cnt;
@@ -427,6 +439,9 @@ void DspWorkerADALM::mix_audio_block_fast(IQf* x, size_t n_iq)
     for (size_t chi = 0; chi < audio_rt.size(); ++chi) {
         AudioChanRT& rt = audio_rt[chi];
         if (!rt.active) continue;
+
+        float ext = 1.f, ext_step = 0.f;
+        live_gain.block_ramp(chi, n_iq, ext, ext_step);
 
         /* Drain UDP socket into raw_fifo (u8 PCM, silence=128) */
         if (rt.raw_fifo.available() < rt.raw_fifo.cap) {
@@ -455,8 +470,10 @@ void DspWorkerADALM::mix_audio_block_fast(IQf* x, size_t n_iq)
             rt.nco_phase += rt.nco_phase_inc;
 
             float am = g * (1.f + rt.mod_idx * rt.current_aud);
-            x[k].re += am * cf;
-            x[k].im += am * sf;
+            x[k].re += am * ext * cf;
+            x[k].im += am * ext * sf;
+            if (xref) { xref[k].re += am * cf; xref[k].im += am * sf; }
+            ext += ext_step;
             g += gain_step;
         }
     }
@@ -662,6 +679,7 @@ std::string DspWorkerADALM::process_file(const std::string& path)
             int   buf_ptr                 = 0;
 
             std::vector<IQf>     x(DSP_BLOCK);
+            std::vector<IQf>     xref(DSP_BLOCK);   /* AGC reference without field strength control */
             std::vector<int16_t> rb16(DSP_BLOCK * 2);
             std::vector<float>   rb32(DSP_BLOCK * 2);
             std::vector<int32_t> rb32i(DSP_BLOCK * 2);
@@ -755,8 +773,11 @@ std::string DspWorkerADALM::process_file(const std::string& path)
 
                 dataBytesRead += (uint32_t)(DSP_BLOCK * numChannels * (bitsPerSample / 8));
 
+                /* reference = file signal + overlay without field strength control */
+                const bool use_ref = !audio_rt.empty() && live_gain.needs_reference();
+                if (use_ref) std::copy(x.begin(), x.end(), xref.begin());
                 if (!audio_rt.empty())
-                    mix_audio_block_fast(x.data(), DSP_BLOCK);
+                    mix_audio_block_fast(x.data(), DSP_BLOCK, use_ref ? xref.data() : nullptr);
 
                 /* AGC */
                 float bpeak = 0.0001f;
@@ -764,7 +785,17 @@ std::string DspWorkerADALM::process_file(const std::string& path)
                     float m = sqrtf(x[i].re*x[i].re + x[i].im*x[i].im);
                     if (m > bpeak) bpeak = m;
                 }
-                peak_hold = 0.95f * peak_hold + 0.05f * bpeak;
+                /* the AGC follows the signal without field strength control (absolute levels);
+                 * the clip guard (block_safe) below always uses the real peak */
+                float bpeak_agc = bpeak;
+                if (use_ref) {
+                    bpeak_agc = 0.0001f;
+                    for (size_t i = 0; i < DSP_BLOCK; ++i) {
+                        float m = sqrtf(xref[i].re*xref[i].re + xref[i].im*xref[i].im);
+                        if (m > bpeak_agc) bpeak_agc = m;
+                    }
+                }
+                peak_hold = 0.95f * peak_hold + 0.05f * bpeak_agc;
 
                 const float block_safe = (bitScale - 1.f) / (bpeak * 1.05f + 1e-4f);
                 lim_ceiling = fminf(block_safe, fminf(lim_ceiling * lim_release, 1e9f));
@@ -777,6 +808,15 @@ std::string DspWorkerADALM::process_file(const std::string& path)
                 }
 
                 const float ramp_start = fminf(prev_block_gain, block_safe);
+
+                /* Noise floor and sferics (lightning): added after the level control,
+                 * limited to full scale */
+                {
+                    const float lim = (bitScale - 1.f) / (fmaxf(current_gain_fast, ramp_start) + 1e-9f);
+                    live_noise.add(x.data(), DSP_BLOCK, audio_gain_cur, lim);
+                    live_sferics.poll();
+                    if (live_sferics.active()) live_sferics.add(x.data(), DSP_BLOCK, audio_gain_cur, lim);
+                }
                 const float gain_ramp_step = (current_gain_fast - ramp_start)
                                              / (float)(DSP_BLOCK * n_interp);
                 float gain_ramp = ramp_start;
@@ -896,6 +936,7 @@ void DspWorkerADALM::run_dsp_audioonly()
     float prev_block_gain   = current_gain_fast;
 
     std::vector<IQf>     x(DSP_BLOCK);
+    std::vector<IQf>     xref(DSP_BLOCK);   /* normalisation reference without field strength control */
     std::vector<int16_t> out16(DSP_BLOCK);
     std::vector<float>   mon(MON_SIZE);
 
@@ -918,7 +959,9 @@ void DspWorkerADALM::run_dsp_audioonly()
 
         /* Synthesise block: start from zero, add each AM channel */
         std::fill(x.begin(), x.end(), IQf{0.f, 0.f});
-        mix_audio_block_fast(x.data(), DSP_BLOCK);
+        const bool use_ref = live_gain.needs_reference();
+        if (use_ref) std::fill(xref.begin(), xref.end(), IQf{0.f, 0.f});
+        mix_audio_block_fast(x.data(), DSP_BLOCK, use_ref ? xref.data() : nullptr);
 
         /* AGC on real part of composite */
         float bpeak = 0.0001f;
@@ -926,17 +969,38 @@ void DspWorkerADALM::run_dsp_audioonly()
             float m = std::fabs(x[i].re);
             if (m > bpeak) bpeak = m;
         }
-        peak_hold = 0.95f * peak_hold + 0.05f * bpeak;
+        /* Level reference WITHOUT field strength control: this loop normalises every block to
+         * the peak, so with the real peak a lowered station would raise all the others.
+         * The clip guard (block_safe) still uses the real peak. */
+        float bpeak_ref = bpeak;
+        if (use_ref) {
+            bpeak_ref = 0.0001f;
+            for (size_t i = 0; i < DSP_BLOCK; ++i) {
+                float m = std::fabs(xref[i].re);
+                if (m > bpeak_ref) bpeak_ref = m;
+            }
+        }
+        peak_hold = 0.95f * peak_hold + 0.05f * bpeak_ref;
 
-        const float block_safe = (bitScale - 1.f) / (bpeak * 1.05f + 1e-4f);
+        const float block_safe     = (bitScale - 1.f) / (bpeak * 1.05f + 1e-4f);
+        const float block_safe_ref = (bitScale - 1.f) / (bpeak_ref * 1.05f + 1e-4f);
         if (useAGC) {
             float tg = (bitScale * 0.65f) / (peak_hold + 0.0001f);
             current_gain_fast = fminf(block_safe, 0.95f * current_gain_fast + 0.05f * tg);
         } else {
-            current_gain_fast = gainValue.load() * block_safe;
+            current_gain_fast = fminf(gainValue.load() * block_safe_ref, block_safe);
         }
 
         const float ramp_start     = fminf(prev_block_gain, block_safe);
+
+        /* Noise floor and sferics (lightning): added after the level control, limited to
+         * full scale (this loop outputs the real part only) */
+        {
+            const float lim = (bitScale - 1.f) / (fmaxf(current_gain_fast, ramp_start) + 1e-9f);
+            live_noise.add(x.data(), DSP_BLOCK, audio_gain_cur, lim, true);
+            live_sferics.poll();
+            if (live_sferics.active()) live_sferics.add(x.data(), DSP_BLOCK, audio_gain_cur, lim, true);
+        }
         const float gain_ramp_step = (current_gain_fast - ramp_start) / (float)DSP_BLOCK;
         float       gain_ramp      = ramp_start;
 
@@ -1213,6 +1277,35 @@ void dsp_adlm_stop(DspADLMHandle h)
 
 void dsp_adlm_set_pause(DspADLMHandle h, int p)
 { if (h) static_cast<DspWorkerADALM*>(h)->paused.store(p != 0); }
+
+/* UDP field strength control of the stations (LiveControl.h); call after
+ * dsp_adlm_configure_audio.  port <= 0: off.  Returns 1 if the receiver is running. */
+int dsp_adlm_set_control_port(DspADLMHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerADALM*>(h);
+    std::vector<double> freqs;
+    for (const auto& c : w->audio_cfgs) freqs.push_back((double)c.freq_hz);
+    return w->live_gain.start(port, freqs, "ADALM2000_univ") ? 1 : 0;
+}
+
+/* UDP lightning (sferics, "AMPLITUDE:DURATION_MS", see LiveControl.h): call after
+ * dsp_adlm_configure_audio.  port <= 0 switches it off.  Returns 1 if the receiver runs. */
+/* UDP band noise floor (see LiveControl.h): call after dsp_adlm_configure_audio.
+ * port <= 0 switches it off.  Returns 1 if the receiver runs. */
+int dsp_adlm_set_noise_port(DspADLMHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerADALM*>(h);
+    return w->live_noise.start(port, 1.0e6, (double)w->shiftFreq, "ADALM2000_univ") ? 1 : 0;   /* rate: set per file */
+}
+
+int dsp_adlm_set_sferics_port(DspADLMHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerADALM*>(h);
+    return w->live_sferics.start(port, 1.0e6, "ADALM2000_univ") ? 1 : 0;   /* rate: set per file / block */
+}
 
 void dsp_adlm_set_audio_mix(DspADLMHandle h, float mix_level)
 { if (h && mix_level > 0.f) static_cast<DspWorkerADALM*>(h)->audio_mix_lvl.store(mix_level); }

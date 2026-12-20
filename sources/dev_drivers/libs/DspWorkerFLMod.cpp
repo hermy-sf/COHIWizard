@@ -35,6 +35,7 @@
 #endif
 
 #include "DspWorkerFLMod.h"
+#include "LiveControl.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -263,12 +264,17 @@ struct DspWorkerFLMod {
 
     std::vector<AudioChanCfg> audio_cfgs;
     std::vector<AudioChanRT>  audio_rt;
+    LiveGainControl           live_gain;      /* UDP field strength control (LiveControl.h) */
+    LiveSferics               live_sferics;   /* UDP lightning / sferics (LiveControl.h) */
+    LiveNoise                 live_noise;     /* UDP band noise floor (LiveControl.h) */
     float                     audio_rate    = 25000.f;
     float                     audio_mix_lvl = 1.0f;
 
     /* Pull-mode state (dsp_flmod_pull_*) */
     float            pull_peak_hold = 0.1f;
     std::vector<IQf> pull_x;
+    float            pull_slow_peak = 0.f;   /* clip guard memory (instant attack, ~60 s release) */
+    std::vector<IQf> pull_xref;   /* AGC reference (without field strength control) */
 
     /* helpers */
     void write_ring(const int8_t* data, size_t n);
@@ -279,7 +285,12 @@ struct DspWorkerFLMod {
     void close_audio_sockets();
     void setup_channels();
     void teardown_channels();
-    void mix_audio_block_fast(IQf* x, size_t n_bb);
+    void mix_audio_block_fast(IQf* x, size_t n_bb, IQf* xref = nullptr);
+    /* amplitude of a station carrier at gain 1.0 (reference of the sferics) */
+    float sferics_unit() const {
+        for (const auto& r : audio_rt) if (r.active) return r.gain;
+        return 0.f;
+    }
 
     static void fl2k_callback(fl2k_data_info_t* info);
 };
@@ -426,6 +437,9 @@ void DspWorkerFLMod::run_fl2k()
 
 void DspWorkerFLMod::close_audio_sockets()
 {
+    live_gain.stop();
+    live_sferics.stop();
+    live_noise.stop();
     for (auto& rt : audio_rt) {
         if (rt.udp_fd >= 0) { _sock_close(rt.udp_fd); rt.udp_fd = -1; }
     }
@@ -497,9 +511,15 @@ void DspWorkerFLMod::teardown_channels()
  *   2. Advance ZOH position by aud_phase_inc per baseband sample;
  *      pop one new audio sample from raw_fifo when phase ≥ 1.
  *   3. DSB-LC AM with integer LUT NCO:
- *        x[k] += gain * (1 + mod_idx * audio) * exp(j * nco_phase)
+ *        x[k] += gain * ext * (1 + mod_idx * audio) * exp(j * nco_phase)
+ *   ext = field strength of the station set over UDP (LiveControl.h), ramped linearly
+ *         over the block; 1.0 without a control command.
+ *
+ * xref (optional): receives the same sum WITHOUT the field strength factor.  The AGC of the
+ * caller measures its level on this reference, otherwise it would compensate the field
+ * strength control (lower field strength -> AGC raises the gain again).
  */
-void DspWorkerFLMod::mix_audio_block_fast(IQf* x, size_t n_bb)
+void DspWorkerFLMod::mix_audio_block_fast(IQf* x, size_t n_bb, IQf* xref)
 {
     static uint64_t call_cnt = 0;
     ++call_cnt;
@@ -507,6 +527,9 @@ void DspWorkerFLMod::mix_audio_block_fast(IQf* x, size_t n_bb)
     for (size_t chi = 0; chi < audio_rt.size(); ++chi) {
         AudioChanRT& rt = audio_rt[chi];
         if (!rt.active) continue;
+
+        float ext = 1.f, ext_step = 0.f;
+        live_gain.block_ramp(chi, n_bb, ext, ext_step);
 
         /* 1. Drain UDP into raw_fifo */
         if (rt.raw_fifo.available() < rt.raw_fifo.cap) {
@@ -539,8 +562,10 @@ void DspWorkerFLMod::mix_audio_block_fast(IQf* x, size_t n_bb)
 
             /* DSB-LC AM: (1 + m * audio) * carrier */
             float am = rt.gain * (1.f + rt.mod_idx * rt.current_aud);
-            x[k].re += am * cf;
-            x[k].im += am * sf;
+            x[k].re += am * ext * cf;
+            x[k].im += am * ext * sf;
+            if (xref) { xref[k].re += am * cf; xref[k].im += am * sf; }
+            ext += ext_step;
         }
     }
 
@@ -657,6 +682,7 @@ void DspWorkerFLMod::run_modulator()
 
     /* Buffers */
     std::vector<IQf>   x(DSP_BLOCK);
+    std::vector<IQf>   xref(DSP_BLOCK);   /* level reference for the AGC without field strength control */
     std::vector<int8_t>  out8(DSP_BLOCK * (n_interp + 1));
     std::vector<float>   mon(MON_SIZE);
 
@@ -684,8 +710,10 @@ void DspWorkerFLMod::run_modulator()
         std::fill(x.begin(), x.end(), IQf{0.f, 0.f});
 
         /* Synthesise: mix all AM channels into x[] */
+        const bool use_ref = live_gain.needs_reference();
+        if (use_ref) std::fill(xref.begin(), xref.end(), IQf{0.f, 0.f});
         if (!audio_rt.empty())
-            mix_audio_block_fast(x.data(), DSP_BLOCK);
+            mix_audio_block_fast(x.data(), DSP_BLOCK, use_ref ? xref.data() : nullptr);
 
         /* AGC: slow peak-hold on baseband magnitude */
         float bpeak = 0.0001f;
@@ -693,7 +721,17 @@ void DspWorkerFLMod::run_modulator()
             float m = sqrtf(x[i].re*x[i].re + x[i].im*x[i].im);
             if (m > bpeak) bpeak = m;
         }
-        peak_hold = 0.95f * peak_hold + 0.05f * bpeak;
+        /* The AGC follows the signal without field strength control (absolute levels);
+         * the clip guard below (block_safe) always uses the real peak. */
+        float bpeak_agc = bpeak;
+        if (use_ref) {
+            bpeak_agc = 0.0001f;
+            for (size_t i = 0; i < DSP_BLOCK; ++i) {
+                float m = sqrtf(xref[i].re*xref[i].re + xref[i].im*xref[i].im);
+                if (m > bpeak_agc) bpeak_agc = m;
+            }
+        }
+        peak_hold = 0.95f * peak_hold + 0.05f * bpeak_agc;
 
         /* Slow peak-hold: instant attack, ~60 s decay.
          * block_safe derived from this → nearly constant gain → no gain-step spurs. */
@@ -709,6 +747,15 @@ void DspWorkerFLMod::run_modulator()
              * int8 overflow. block_safe uses slow peak_hold → nearly constant
              * gain → no gain-step spurs. */
             current_gain_fast = fminf(gainValue.load() * GAIN_SCALE / 32767.f, block_safe);
+        }
+
+        /* Noise floor and sferics (lightning): added after the level control, limited to full scale */
+        {
+            const float g_use = fmaxf(current_gain_fast, fminf(prev_block_gain, block_safe));
+            const float lim   = (bitScale - 1.f) / (g_use * 32767.f + 1e-9f);
+            live_noise.add(x.data(), DSP_BLOCK, sferics_unit(), lim);
+            live_sferics.poll();
+            if (live_sferics.active()) live_sferics.add(x.data(), DSP_BLOCK, sferics_unit(), lim);
         }
 
         /* Upsample basebandRate → targetRate + LUT NCO + int8 output
@@ -1028,6 +1075,36 @@ void dsp_flmod_stop(DspFLModHandle h)
     if (w->fl2k_thr.joinable()) w->fl2k_thr.join();
 }
 
+/* UDP field strength control (LiveControl.h): call after dsp_flmod_configure_channels.
+ * port <= 0 switches the control off (all stations stay at gain 1.0).
+ * Returns 1 if the receiver is running, 0 otherwise. */
+int dsp_flmod_set_control_port(DspFLModHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerFLMod*>(h);
+    std::vector<double> freqs;
+    for (const auto& c : w->audio_cfgs) freqs.push_back((double)c.freq_hz);
+    return w->live_gain.start(port, freqs, "fl2k_fast_mod") ? 1 : 0;
+}
+
+/* UDP lightning (sferics, "AMPLITUDE:DURATION_MS", see LiveControl.h): call after
+ * dsp_flmod_configure(_channels).  port <= 0 switches it off.  Returns 1 if the receiver runs. */
+/* UDP band noise floor (see LiveControl.h): call after dsp_flmod_configure(_channels).
+ * port <= 0 switches it off.  Returns 1 if the receiver runs. */
+int dsp_flmod_set_noise_port(DspFLModHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerFLMod*>(h);
+    return w->live_noise.start(port, (double)w->basebandRate, (double)w->centerFreq, "fl2k_fast_mod") ? 1 : 0;
+}
+
+int dsp_flmod_set_sferics_port(DspFLModHandle h, int port)
+{
+    if (!h) return 0;
+    auto* w = static_cast<DspWorkerFLMod*>(h);
+    return w->live_sferics.start(port, (double)w->basebandRate, "fl2k_fast_mod") ? 1 : 0;
+}
+
 void dsp_flmod_set_gain(DspFLModHandle h, float gain)
 { if (h) static_cast<DspWorkerFLMod*>(h)->gainValue.store(gain); }
 
@@ -1060,6 +1137,7 @@ int dsp_flmod_pull_init(DspFLModHandle h)
     auto* w = static_cast<DspWorkerFLMod*>(h);
     w->setup_channels();
     w->pull_peak_hold = 0.1f;
+    w->pull_slow_peak = 0.f;
     w->pull_x.clear();
     fprintf(stderr, "[fl2k_fast_mod] pull_init: %zu channel(s) ready  "
             "center=%.0f Hz  bb_rate=%.0f Hz\n",
@@ -1080,8 +1158,14 @@ int dsp_flmod_pull_iq(DspFLModHandle h, float* iq_out, int n_complex)
         w->pull_x.assign(n_complex, IQf{0.f, 0.f});
 
     std::fill(w->pull_x.begin(), w->pull_x.begin() + n_complex, IQf{0.f, 0.f});
+    const bool use_ref = w->live_gain.needs_reference();
+    if (use_ref) {
+        if ((int)w->pull_xref.size() < n_complex) w->pull_xref.assign(n_complex, IQf{0.f, 0.f});
+        std::fill(w->pull_xref.begin(), w->pull_xref.begin() + n_complex, IQf{0.f, 0.f});
+    }
     if (!w->audio_rt.empty())
-        w->mix_audio_block_fast(w->pull_x.data(), (size_t)n_complex);
+        w->mix_audio_block_fast(w->pull_x.data(), (size_t)n_complex,
+                                use_ref ? w->pull_xref.data() : nullptr);
 
     /* Peak tracking + per-block clip guard (mirrors run_modulator logic) */
     float bpeak = 0.0001f;
@@ -1090,7 +1174,17 @@ int dsp_flmod_pull_iq(DspFLModHandle h, float* iq_out, int n_complex)
                       + w->pull_x[i].im * w->pull_x[i].im);
         if (m > bpeak) bpeak = m;
     }
-    w->pull_peak_hold = 0.95f * w->pull_peak_hold + 0.05f * bpeak;
+    /* AGC level: from the signal without field strength control (absolute levels) */
+    float bpeak_agc = bpeak;
+    if (use_ref) {
+        bpeak_agc = 0.0001f;
+        for (int i = 0; i < n_complex; ++i) {
+            float m = sqrtf(w->pull_xref[i].re * w->pull_xref[i].re
+                          + w->pull_xref[i].im * w->pull_xref[i].im);
+            if (m > bpeak_agc) bpeak_agc = m;
+        }
+    }
+    w->pull_peak_hold = 0.95f * w->pull_peak_hold + 0.05f * bpeak_agc;
 
     float g;
     if (w->useAGC) {
@@ -1098,9 +1192,27 @@ int dsp_flmod_pull_iq(DspFLModHandle h, float* iq_out, int n_complex)
     } else {
         g = w->gainValue.load();
     }
-    /* Prevent output from ever exceeding ±1.0 */
-    const float block_safe = 1.0f / (bpeak * 1.05f + 1e-4f);
+    /* Prevent output from ever exceeding ±1.0.
+     * The clip guard remembers the peak (instant attack, ~60 s release, like
+     * peak_hold_slow in run_modulator()).  A pure per-block guard would rescale
+     * ALL stations whenever one station is lowered over UDP, i.e. the field
+     * strength of the other stations would change, too. */
+    {
+        const float rel = expf(-(float)n_complex / (w->basebandRate * 60.f));
+        w->pull_slow_peak = fmaxf(bpeak, w->pull_slow_peak * rel);
+    }
+    const float block_safe = 1.0f / (w->pull_slow_peak * 1.05f + 1e-4f);
     g = fminf(g, block_safe);
+
+    /* Noise floor and sferics (lightning): added after the level control, limited to full scale
+     * (|out| <= 1) */
+    {
+        const float lim = 1.0f / (g + 1e-9f);
+        w->live_noise.add(w->pull_x.data(), (size_t)n_complex, w->sferics_unit(), lim);
+        w->live_sferics.poll();
+        if (w->live_sferics.active())
+            w->live_sferics.add(w->pull_x.data(), (size_t)n_complex, w->sferics_unit(), lim);
+    }
 
     for (int k = 0; k < n_complex; ++k) {
         iq_out[2*k]   = g * w->pull_x[k].re;

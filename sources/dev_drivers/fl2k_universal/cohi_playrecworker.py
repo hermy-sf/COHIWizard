@@ -46,6 +46,7 @@ import psutil
 import yaml
 from PyQt5.QtCore import QObject, QMutex, QThread, pyqtSignal
 
+from dev_drivers import live_control
 from dev_drivers.libcheck import lib_problem
 from dev_drivers.playlist_paths import (resolve_csv_source, is_playlist, is_url,
                                         is_station_m3u, load_station_m3u,
@@ -872,6 +873,10 @@ class playrec_worker(QObject):
                     f"dsp_fl2k_configure_audio returned {rc} – overlay disabled."
                 )
             else:
+                # UDP field strength control of the stations (config: live_control_port)
+                live_control.apply(LIB, "dsp_fl2k_set_control_port", handle, "fl2k_universal")
+                live_control.apply(LIB, "dsp_fl2k_set_sferics_port", handle, "fl2k_universal")
+                live_control.apply(LIB, "dsp_fl2k_set_noise_port", handle, "fl2k_universal")
                 LIB.dsp_fl2k_prefill_audio(handle, ctypes.c_int(5000))
 
         # Callbacks
@@ -1089,6 +1094,10 @@ class playrec_worker(QObject):
                     f"dsp_flmod_configure_channels returned {rc} – no audio overlay."
                 )
             else:
+                # UDP field strength control of the stations (config: live_control_port)
+                live_control.apply(LIB, "dsp_flmod_set_control_port", handle, "fl2k_universal")
+                live_control.apply(LIB, "dsp_flmod_set_sferics_port", handle, "fl2k_universal")
+                live_control.apply(LIB, "dsp_flmod_set_noise_port", handle, "fl2k_universal")
                 LIB.dsp_flmod_prefill(handle, ctypes.c_int(5000))
 
         # Callbacks
