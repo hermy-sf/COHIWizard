@@ -92,52 +92,26 @@ From version 2.3 on COHIWizard always runs from its Python sources in a virtual 
 of its own. Installation, updates and the selection of modules and device drivers are done by the
 setup tool `cohi_setup.py`.
 
-### Windows 10/11 (64 bit): installer (recommended)
-
-1. Download the installer
-   **[COHIWizard_Setup_2.3.exe](https://cohiradia.radiomuseum.org/download/software/COHI_installer_v1.1/Output/COHIWizard_Setup_2.3.exe)**
-   and start it.
-2. The installer needs **no administrator rights**. It installs for the current user, by default
-   into `%USERPROFILE%\COHIWizard`, a private Python 3.10 (nothing is registered in Windows) and the
-   current setup tool, which it then starts.
-3. A console window opens in which the setup tool creates the virtual environment and installs the
-   required Python packages. **This can take 10 – 30 minutes**, please be patient.
-4. In the window *COHIWizard setup* select the modules (tabs) and device drivers and press
-   *Install / apply changes*. The setup tool also installs the external software needed by the
-   selected drivers after a confirmation: ffmpeg, the osmo-fl2k library and the USB driver tool
-   Zadig (FL2K dongle), libm2k (ADALM2000). For `smisdr_raw` and `smisdr_raw_universal` the
-   up-conversion tool `cohi_native_upconverter` is needed; no Windows binary is shipped (build it
-   with MSYS2: `make EXE=.exe`, see the README).
-5. Start COHIWizard from the setup window or later from the start menu (*COHIWizard*; for error
-   messages *COHIWizard (with console for error messages)*).
-
-The start menu also contains *COHIWizard Setup (manage modules and drivers)* and the uninstaller.
-
-### Windows, alternative with an installed Python
-
-Download [`cohi_setup.bat`](https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.3/sources/cohi_setup.bat)
-and start it. It looks for an installed Python 3.10 – 3.13 (if none is found, it installs Python
-3.10.11 for the current user), fetches the current `cohi_setup.py` from GitHub and starts it.
 
 ### LINUX (tested with Debian 12 and 13 on x86_64 and with Debian 13 on the Raspberry Pi 5)
 
 Download the setup tool (**Standard**)
-[`cohi_setup.py`](https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.3/sources/cohi_setup.py)
+[`cohi_setup.py`](https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.4/sources/cohi_setup.py)
 and start it with the system Python (3.10 – 3.13):
 
 ```bash
-wget https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.3/sources/cohi_setup.py
+wget https://raw.githubusercontent.com/hermy-sf/COHIWizard/cohiwizard_v2.4/sources/cohi_setup.py
 python3 cohi_setup.py
 ```
 
 ##### Installation of COHIWizard and its dependencies from several different Git repositories; makes it easier to install multiple different forks and test environments 
 
 Download the setup tool for Early Users and Developers
-[`cohi_setup_multirepo.py`](https://raw.githubusercontent.com/radiolab81/COHIWizard/cohiwizard_v2.3/sources/cohi_setup_multirepo.py)
+[`cohi_setup_multirepo.py`](https://raw.githubusercontent.com/radiolab81/COHIWizard/cohiwizard_v2.4/sources/cohi_setup_multirepo.py)
 and start it with the system Python (3.10 – 3.13):
 
 ```bash
-wget https://raw.githubusercontent.com/radiolab81/COHIWizard/cohiwizard_v2.3/sources/cohi_setup_multirepo.py
+wget https://raw.githubusercontent.com/radiolab81/COHIWizard/cohiwizard_v2.4/sources/cohi_setup_multirepo.py
 python3 cohi_setup_multirepo.py
 ```
 
@@ -175,7 +149,7 @@ another development branch.
 2. Clone the branch and create a virtual environment:
 
    ```bash
-   git clone -b cohiwizard_v2.3 https://github.com/hermy-sf/COHIWizard.git
+   git clone -b cohiwizard_v2.4 https://github.com/hermy-sf/COHIWizard.git
    cd COHIWizard
    python -m venv venv
    ```
