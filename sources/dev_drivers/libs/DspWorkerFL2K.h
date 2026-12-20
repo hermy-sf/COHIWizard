@@ -86,6 +86,17 @@ void dsp_fl2k_set_pause(DspFL2KHandle h, int paused);
 void dsp_fl2k_set_gain (DspFL2KHandle h, float gain);
 /* Change mix_level of dsp_fl2k_configure_audio at runtime (ramped over one block) */
 void dsp_fl2k_set_audio_mix(DspFL2KHandle h, float mix_level);
+
+/* UDP field strength control of the overlay stations, AMWaveSynth protocol "FREQ_HZ:GAIN"
+ * (see LiveControl.h).  Call AFTER dsp_fl2k_configure_audio.  port <= 0: off.
+ * Returns 1 if the UDP receiver is running. */
+int  dsp_fl2k_set_control_port(DspFL2KHandle h, int port);
+
+/* UDP lightning / sferics, AMWaveSynth protocol "AMPLITUDE:DURATION_MS" (see LiveControl.h):
+ * complex noise burst with exponentially decaying envelope, AMPLITUDE/128 relative to a
+ * station carrier at gain 1.0.  port <= 0: off.  Returns 1 if the UDP receiver is running. */
+int  dsp_fl2k_set_sferics_port(DspFL2KHandle h, int port);
+
 /* TPDF dither before int8 quantisation (default off) */
 void dsp_fl2k_set_dither(DspFL2KHandle h, int enable);
 int  dsp_fl2k_is_running(DspFL2KHandle h);

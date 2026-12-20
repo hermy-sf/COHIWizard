@@ -20,10 +20,10 @@ TARGETS  := libdspfl2k.so libdspflmod.so
 
 all: $(TARGETS)
 
-libdspfl2k.so: DspWorkerFL2K.cpp DspWorkerFL2K.h
+libdspfl2k.so: DspWorkerFL2K.cpp DspWorkerFL2K.h LiveControl.h
 	$(CXX) $(CXXFLAGS) -shared -o $@ $< -losmo-fl2k -lpthread -lm
 
-libdspflmod.so: DspWorkerFLMod.cpp DspWorkerFLMod.h
+libdspflmod.so: DspWorkerFLMod.cpp DspWorkerFLMod.h LiveControl.h
 	$(CXX) $(CXXFLAGS) -shared -o $@ $< -losmo-fl2k -lpthread -lm
 
 clean:

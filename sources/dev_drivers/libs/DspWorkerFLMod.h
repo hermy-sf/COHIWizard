@@ -90,6 +90,18 @@ void dsp_flmod_set_gain (DspFLModHandle h, float gain);
 /* TPDF dither before int8 quantisation in the fl2k push path (default off) */
 void dsp_flmod_set_dither(DspFLModHandle h, int enable);
 void dsp_flmod_set_pause(DspFLModHandle h, int paused);
+
+/* UDP field strength control of the stations, AMWaveSynth protocol "FREQ_HZ:GAIN"
+ * (see LiveControl.h).  Call AFTER dsp_flmod_configure_channels. port <= 0: off.
+ * Works for the real output (start/stop) and the complex output (pull API) alike.
+ * Returns 1 if the UDP receiver is running. */
+int  dsp_flmod_set_control_port(DspFLModHandle h, int port);
+
+/* UDP lightning / sferics, AMWaveSynth protocol "AMPLITUDE:DURATION_MS" (see LiveControl.h):
+ * complex noise burst with exponentially decaying envelope, AMPLITUDE/128 relative to a
+ * station carrier at gain 1.0.  port <= 0: off.  Returns 1 if the UDP receiver is running. */
+int  dsp_flmod_set_sferics_port(DspFLModHandle h, int port);
+
 int  dsp_flmod_is_running(DspFLModHandle h);
 int  dsp_flmod_check_device(void);
 
