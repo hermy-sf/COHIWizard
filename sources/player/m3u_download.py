@@ -1,5 +1,5 @@
 """Download of station lists (extended m3u) from the COHIRADIA web page into the local
-folder m3u_lists (next to sources/, like IQ_files).
+folder m3u_lists (next to sources/).
 
 The lists are offered as a plain directory listing:
     <M3U_INDEX>                 index page with one link per m3u file
