@@ -11,4 +11,4 @@ __pycache__/
 build/
 dist/
 *.spec
-sources/dev_drivers/smisdr_common/upconverter/cohi_native_upconverter
+dev_drivers/smisdr_common/upconverter/cohi_native_upconverter
