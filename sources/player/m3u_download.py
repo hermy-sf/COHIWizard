@@ -15,7 +15,6 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel,
                              QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
-M3U_INDEX = "https://cohiradia.radiomuseum.org/download/data/juke/m3u/"
 M3U_INDEX = "https://cohiradia.radiomuseum.org/download/software/m3u/"
 USER_AGENT = "COHIWizard"
 TIMEOUT = 30
