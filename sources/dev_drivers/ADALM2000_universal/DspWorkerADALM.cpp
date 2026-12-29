@@ -515,7 +515,7 @@ static double bessel_i0(double x)
 }
 
 static std::vector<std::vector<float>>
-build_poly_coeffs(int L, int taps, double beta)
+build_poly_coeffs(int L, int taps, double beta, bool extra_row = false)
 {
     const int    total  = L * taps;
     const int    center = total / 2;
@@ -542,8 +542,8 @@ build_poly_coeffs(int L, int taps, double beta)
 
     /* poly[p][j] = h[p + (taps-1-j)*L]: taps in time order oldest→newest
      * to match the contiguous ring-buffer window. */
-    std::vector<std::vector<float>> poly(L, std::vector<float>(taps, 0.f));
-    for (int p = 0; p < L; ++p)
+    std::vector<std::vector<float>> poly(L + (extra_row ? 1 : 0), std::vector<float>(taps, 0.f));
+    for (int p = 0; p < (int)poly.size(); ++p)
         for (int t = 0; t < taps; ++t)
             if (p + t * L < total)
                 poly[p][taps - 1 - t] = h[p + t * L];
@@ -642,6 +642,27 @@ std::string DspWorkerADALM::process_file(const std::string& path)
             int    n_interp = (int)std::round(upRatio);
             if (n_interp < 1) n_interp = 1;
 
+            /* targetRate = 75 MS/s / OSR is in general no integer multiple of the
+             * file rate (e.g. 4.6875 MS/s for 1250 kS/s: ratio 3.75).  Integer
+             * interpolation by round(ratio) then plays the file at the wrong speed
+             * and scales all frequencies around the LO by ratio/round(ratio)
+             * (0.9375 in the example).  Non-integer ratios therefore use a
+             * fractional polyphase resampler: FRAC_PHASES sub-sample phases,
+             * coefficients linearly interpolated between neighbouring phases. */
+            const bool frac_mode = std::fabs(upRatio - n_interp) > 1e-6 * upRatio;
+            static constexpr int FRAC_PHASES = 256;
+            std::vector<std::vector<float>> frac_poly, frac_diff;
+            const double frac_step = (double)sampleRate / (double)targetRate; /* input samples per output sample */
+            double       frac_mu   = 0.0;                                      /* position after the newest sample */
+            if (frac_mode) {
+                frac_poly = build_poly_coeffs(FRAC_PHASES, POLY_TAPS_GOOD, 7.0, true);
+                frac_diff.assign(FRAC_PHASES, std::vector<float>(POLY_TAPS_GOOD, 0.f));
+                for (int p = 0; p < FRAC_PHASES; ++p)
+                    for (int t = 0; t < POLY_TAPS_GOOD; ++t)
+                        frac_diff[p][t] = frac_poly[p + 1][t] - frac_poly[p][t];
+            }
+            const int out_per_in = frac_mode ? (int)std::ceil(upRatio) : n_interp;
+
             auto poly_good = build_poly_coeffs(n_interp, POLY_TAPS_GOOD, 7.0);
             auto poly_fast = build_poly_coeffs(n_interp, POLY_TAPS_FAST, 6.0);
             printf("[ADALM2000_univ] polyphase FIR: L=%d  GOOD=%dt/β7  FAST=%dt/β6\n",
@@ -685,7 +706,7 @@ std::string DspWorkerADALM::process_file(const std::string& path)
             std::vector<int32_t> rb32i(DSP_BLOCK * 2);
             std::vector<uint8_t> rb24(DSP_BLOCK * 6);
             /* out16: int16_t output samples */
-            std::vector<int16_t> out16(DSP_BLOCK * (n_interp + 1));
+            std::vector<int16_t> out16(DSP_BLOCK * (out_per_in + 1));
             std::vector<float>   mon(MON_SIZE);
 
             uint32_t dataBytesTotal = (uint32_t)std::min<std::streamoff>(
@@ -695,8 +716,10 @@ std::string DspWorkerADALM::process_file(const std::string& path)
             size_t   blockCnt       = 0;
             size_t   monIdx         = 0;
 
-            printf("[ADALM2000_univ] SR=%u  upRatio=%.3f  n_interp=%d  targetRate=%.0f\n",
-                   sampleRate, upRatio, n_interp, (double)targetRate);
+            printf("[ADALM2000_univ] SR=%u  upRatio=%.4f  %s  targetRate=%.0f\n",
+                   sampleRate, upRatio,
+                   frac_mode ? "fractional resampler (256 phases)" : "integer interpolation",
+                   (double)targetRate);
 
             while (running.load(std::memory_order_acquire)) {
 
@@ -718,6 +741,7 @@ std::string DspWorkerADALM::process_file(const std::string& path)
                         std::fill(i_buf, i_buf + 2 * POLY_TAPS_MAX, 0.f);
                         std::fill(q_buf, q_buf + 2 * POLY_TAPS_MAX, 0.f);
                         buf_ptr = 0;
+                        frac_mu = 0.0;
                     }
                 }
 
@@ -818,7 +842,7 @@ std::string DspWorkerADALM::process_file(const std::string& path)
                     if (live_sferics.active()) live_sferics.add(x.data(), DSP_BLOCK, audio_gain_cur, lim);
                 }
                 const float gain_ramp_step = (current_gain_fast - ramp_start)
-                                             / (float)(DSP_BLOCK * n_interp);
+                                             / (float)(DSP_BLOCK * upRatio);
                 float gain_ramp = ramp_start;
 
                 auto t0_blk = std::chrono::steady_clock::now();
@@ -835,14 +859,8 @@ std::string DspWorkerADALM::process_file(const std::string& path)
                     const float* wi = i_buf + w0;
                     const float* wq = q_buf + w0;
 
-                    for (int k = 0; k < n_interp; ++k) {
-                        const float* pc = (*active_poly)[k].data();
-                        float fI = 0.f, fQ = 0.f;
-                        for (int t = 0; t < active_poly_taps; ++t) {
-                            fI += pc[t] * wi[t];
-                            fQ += pc[t] * wq[t];
-                        }
-
+                    /* mix one interpolated baseband sample to RF and store it */
+                    auto emit = [&](float fI, float fQ) {
                         float c, s;
                         lut_sincos_lerp(vco_phase, &s, &c);
                         vco_phase += vco_phase_inc;
@@ -860,6 +878,37 @@ std::string DspWorkerADALM::process_file(const std::string& path)
                         if      (hf >  32767.f) hf =  32767.f;
                         else if (hf < -32768.f) hf = -32768.f;
                         out16[out_pos++] = (int16_t)hf;
+                    };
+
+                    if (!frac_mode) {
+                        for (int k = 0; k < n_interp; ++k) {
+                            const float* pc = (*active_poly)[k].data();
+                            float fI = 0.f, fQ = 0.f;
+                            for (int t = 0; t < active_poly_taps; ++t) {
+                                fI += pc[t] * wi[t];
+                                fQ += pc[t] * wq[t];
+                            }
+                            emit(fI, fQ);
+                        }
+                    } else {
+                        const float* fwi = i_buf + buf_ptr + POLY_TAPS_MAX - POLY_TAPS_GOOD + 1;
+                        const float* fwq = q_buf + buf_ptr + POLY_TAPS_MAX - POLY_TAPS_GOOD + 1;
+                        while (frac_mu < 1.0) {
+                            const double pos = frac_mu * FRAC_PHASES;
+                            const int    p   = std::min((int)pos, FRAC_PHASES - 1);
+                            const float  a   = (float)(pos - p);
+                            const float* c0  = frac_poly[p].data();
+                            const float* d0  = frac_diff[p].data();
+                            float fI = 0.f, fQ = 0.f;
+                            for (int t = 0; t < POLY_TAPS_GOOD; ++t) {
+                                const float cf = c0[t] + a * d0[t];
+                                fI += cf * fwi[t];
+                                fQ += cf * fwq[t];
+                            }
+                            emit(fI, fQ);
+                            frac_mu += frac_step;
+                        }
+                        frac_mu -= 1.0;
                     }
                 }
 
