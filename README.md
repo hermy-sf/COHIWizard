@@ -7,15 +7,12 @@
 > [Software – COHIWizard](https://www.cohiradia.org/en/docs/documentation/software/#cohiwizard).
 
 COHIWizard is an application for the playback, recording, analysis and processing of broadband RF
-signals. Its main purpose is archiving AM radio bands like LW, MW, SW and VLF in the context of
-[COHIRADIA](https://www.cohiradia.org/en/), but other purposes can be thought of. Recordings are
-stored as IQ data files with 32 bits per sample (2 x 16 bit complex) and an extended wav header in
+signals on historical radio receivers. All transmitters active at the time of own recordings can then be tuned through and listened to on
+the radio. Main functions are the playback of AM radio bands like LW, MW, SW and VLF but also streaming of AM modulated signals to the antique devices.
+Representative application examples, hardware recommendations, installation guidelines as well as infor how to connect to the radios can be found on 
+[COHIRADIA](https://www.cohiradia.org/en/). Recordings are stored as IQ data files with 32 bits per sample (2 x 16 bit complex) and an extended wav header in
 the format used by most software defined radios (SDR).
 
-Suitable recordings can be played back into historic radio receivers with an external antenna jack:
-all transmitters active at the time of the recording can then be tuned through and listened to on
-the radio. Information on hardware setup and an archive with many recordings from 2006 on can be
-found on the [COHIRADIA webpage](https://www.cohiradia.org/en/).
 
 ## Supported hardware
 
